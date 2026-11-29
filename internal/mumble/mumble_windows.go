@@ -97,22 +97,29 @@ func InstallDirect(ctx context.Context, logFn func(string)) error {
 	return installFromGitHubMSI(ctx, logFn, true)
 }
 
-// Install installs Mumble silently via winget, falling back to the official GitHub MSI.
+// Install installs Mumble silently via winget, falling back to the official GitHub MSI/EXE.
 func Install(ctx context.Context, logFn func(string)) error {
 	if _, err := exec.LookPath("winget.exe"); err == nil {
-		logFn("Installing Mumble via winget...")
-		out, err := hiddenCmd(
+		logFn("Installing Mumble via winget (60s timeout)...")
+		wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+		cmd := exec.CommandContext(
+			wctx,
 			"winget.exe", "install",
 			"--id", "Mumble.Mumble",
+			"--source", "winget",
 			"--silent",
+			"--disable-interactivity",
 			"--accept-package-agreements",
 			"--accept-source-agreements",
-		).CombinedOutput()
+		)
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+		out, err := cmd.CombinedOutput()
+		wcancel()
 		if err == nil && IsInstalled() {
 			logFn("Mumble installed via winget.")
 			return nil
 		}
-		logFn(fmt.Sprintf("winget did not complete (%s), falling back to GitHub MSI...", strings.TrimSpace(string(out))))
+		logFn(fmt.Sprintf("winget did not complete (%s), falling back to direct GitHub download...", strings.TrimSpace(string(out))))
 	}
 	return installFromGitHubMSI(ctx, logFn, false)
 }

@@ -121,7 +121,12 @@ func (c *Controller) getAction() string {
 
 // Dispatch routes frontend RPC calls to the appropriate handler.
 func (c *Controller) Dispatch(method string, rawPayload json.RawMessage) (any, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	timeout := 3 * time.Minute
+	switch method {
+	case "installAll", "installDirect", "installServer", "installServerDirect", "reinstallMumble":
+		timeout = 15 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	switch method {
