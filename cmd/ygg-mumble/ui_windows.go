@@ -12,37 +12,24 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"syscall"
 	"unsafe"
 
-	"github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 
 	"ygg-mumble-win/internal/app"
 	"ygg-mumble-win/internal/web"
 )
 
-var (
-	activeWebView  webview2.WebView
-	fallbackServer *http.Server
-)
+var uiServer *http.Server
 
 func platformHooks() app.PlatformHooks {
 	return app.PlatformHooks{
 		IsAdmin:     isAdminWindows,
 		ElevateSelf: elevateSelfWindows,
 		Quit: func() {
-			if activeWebView != nil {
-				activeWebView.Dispatch(func() {
-					activeWebView.Terminate()
-				})
-				return
-			}
-			if fallbackServer != nil {
-				_ = fallbackServer.Shutdown(context.Background())
+			if uiServer != nil {
+				_ = uiServer.Shutdown(context.Background())
 				return
 			}
 			os.Exit(0)
@@ -100,40 +87,18 @@ func elevateSelfWindows() error {
 	return nil
 }
 
-func hasWebView2Runtime() bool {
-	const wv2GUID = `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
-	checks := []struct {
-		root registry.Key
-		path string
-	}{
-		{registry.LOCAL_MACHINE, `SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\` + wv2GUID},
-		{registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\EdgeUpdate\Clients\` + wv2GUID},
-		{registry.CURRENT_USER, `Software\Microsoft\EdgeUpdate\Clients\` + wv2GUID},
-	}
-	for _, c := range checks {
-		k, err := registry.OpenKey(c.root, c.path, registry.QUERY_VALUE)
-		if err == nil {
-			pv, _, verr := k.GetStringValue("pv")
-			_ = k.Close()
-			if verr == nil && pv != "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func runUI(ctrl *app.Controller) {
-	runtime.LockOSThread()
-
 	sub, err := fs.Sub(web.StaticFS, "static")
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:8765")
 	if err != nil {
-		log.Fatal(err)
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
 	defer ln.Close()
 
@@ -162,58 +127,12 @@ func runUI(ctrl *app.Controller) {
 		_ = json.NewEncoder(w).Encode(res)
 	})
 
-	srv := &http.Server{Handler: mux}
-	fallbackServer = srv
-	go func() {
-		_ = srv.Serve(ln)
-	}()
-
+	uiServer = &http.Server{Handler: mux}
 	url := "http://" + ln.Addr().String() + "/"
-	dataPath := filepath.Join(os.Getenv("LOCALAPPDATA"), "YggMumble", "WebView2")
-	if os.Getenv("LOCALAPPDATA") != "" {
-		_ = os.MkdirAll(dataPath, 0o755)
-	} else {
-		dataPath = ""
-	}
+	ctrl.Logf("Opening YggMumble UI in default browser at %s", url)
+	_ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start()
 
-	var w webview2.WebView
-	if hasWebView2Runtime() {
-		w = webview2.NewWithOptions(webview2.WebViewOptions{
-			Debug:     false,
-			AutoFocus: true,
-			DataPath:  dataPath,
-			WindowOptions: webview2.WindowOptions{
-				Title:  "YggMumble — Private Voice Launcher",
-				Width:  940,
-				Height: 700,
-				Center: true,
-			},
-		})
+	if err := uiServer.Serve(ln); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
 	}
-	if w == nil {
-		ctrl.Logf("WebView2 Runtime not available; opening UI in default browser at %s", url)
-		_ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start()
-		select {}
-	}
-	activeWebView = w
-	defer w.Destroy()
-
-	_ = w.Bind("goInvoke", func(method string, payloadJSON string) (string, error) {
-		var raw json.RawMessage
-		if payloadJSON != "" {
-			raw = json.RawMessage(payloadJSON)
-		}
-		res, err := ctrl.Dispatch(method, raw)
-		if err != nil {
-			return "", err
-		}
-		b, err := json.Marshal(res)
-		if err != nil {
-			return "", err
-		}
-		return string(b), nil
-	})
-
-	w.Navigate(url)
-	w.Run()
 }
