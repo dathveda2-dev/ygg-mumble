@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"ygg-mumble-win/internal/linuxpriv"
 )
 
 var (
@@ -97,5 +99,5 @@ func Install(ctx context.Context, logFn func(string)) error {
 		logFn("Mumble Server (murmurd) is already installed.")
 		return nil
 	}
-	return fmt.Errorf("install via your distro package manager: Gentoo: `sudo emerge --ask net-voip/murmur` | Debian/Ubuntu: `sudo apt install mumble-server`")
+	return linuxpriv.InstallPackage(ctx, logFn, "net-voip/murmur", "mumble-server", "mumble-server", "mumble-server")
 }

@@ -3,9 +3,12 @@
 package firewall
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"ygg-mumble-win/internal/linuxpriv"
 )
 
 const nftTable = "yggmumble_shield"
@@ -33,9 +36,7 @@ func EnableShield(allowPort int) error {
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
 
-	cmd := exec.Command("nft", "-f", "-")
-	cmd.Stdin = strings.NewReader(b.String())
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := linuxpriv.RunRootStdin(context.Background(), b.String(), "nft", "-f", "-"); err != nil {
 		return fmt.Errorf("nft apply shield: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -45,8 +46,7 @@ func DisableShield() error {
 	if !IsShieldEnabled() {
 		return nil
 	}
-	out, err := exec.Command("nft", "delete", "table", "inet", nftTable).CombinedOutput()
-	if err != nil {
+	if out, err := linuxpriv.RunRoot(context.Background(), "nft", "delete", "table", "inet", nftTable); err != nil {
 		return fmt.Errorf("nft delete table: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil

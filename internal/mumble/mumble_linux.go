@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+
+	"ygg-mumble-win/internal/linuxpriv"
 )
 
 func hasFlatpakMumble() bool {
@@ -47,5 +49,5 @@ func Install(ctx context.Context, logFn func(string)) error {
 		logFn("Mumble client is already installed.")
 		return nil
 	}
-	return fmt.Errorf("install via Gentoo Portage: `sudo emerge --ask net-voip/mumble`")
+	return linuxpriv.InstallPackage(ctx, logFn, "net-voip/mumble", "mumble", "mumble", "mumble")
 }
