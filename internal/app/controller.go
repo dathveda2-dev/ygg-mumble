@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -443,6 +444,10 @@ func (c *Controller) connectAndJoin(ctx context.Context) (StatusResponse, error)
 		rport = 64738
 	}
 
+	if server.IsRunning() && remoteHost == c.node.Self().Address {
+		return c.joinLocalServer(ctx)
+	}
+
 	localPort, err := c.clientTun.Start(c.node, remoteHost, uint16(rport))
 	if err != nil {
 		return StatusResponse{}, fmt.Errorf("start client tunnel: %w", err)
@@ -686,6 +691,21 @@ func (c *Controller) startServer(ctx context.Context) (StatusResponse, error) {
 	if p <= 0 {
 		p = 64738
 	}
+	ready := false
+	localAddr := fmt.Sprintf("127.0.0.1:%d", p)
+	for i := 0; i < 60; i++ {
+		if conn, derr := net.DialTimeout("tcp4", localAddr, 150*time.Millisecond); derr == nil {
+			_ = conn.Close()
+			ready = true
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if !ready {
+		_ = server.Stop()
+		return StatusResponse{}, fmt.Errorf("mumble-server did not start listening on %s", localAddr)
+	}
+
 	c.fwPolicy.SetAllowed(cfg.AllowedFriendsIPv6)
 	if err := c.hostFwd.Start(c.node, uint16(p), c.fwPolicy); err != nil {
 		_ = server.Stop()

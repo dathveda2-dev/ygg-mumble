@@ -62,7 +62,10 @@ func detectServerFlags(exe string) (iniFlag, fgFlag, supwFlag string) {
 }
 
 func Start(iniPath, superUserPass string) error {
-	if IsRunning() {
+	procMu.Lock()
+	alreadyOurs := procCmd != nil && procCmd.Process != nil
+	procMu.Unlock()
+	if alreadyOurs {
 		return nil
 	}
 	exe := FindExecutable()
