@@ -19,6 +19,7 @@ import (
 
 	"github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"ygg-mumble-win/internal/app"
 	"ygg-mumble-win/internal/web"
@@ -99,6 +100,29 @@ func elevateSelfWindows() error {
 	return nil
 }
 
+func hasWebView2Runtime() bool {
+	const wv2GUID = `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
+	checks := []struct {
+		root registry.Key
+		path string
+	}{
+		{registry.LOCAL_MACHINE, `SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\` + wv2GUID},
+		{registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\EdgeUpdate\Clients\` + wv2GUID},
+		{registry.CURRENT_USER, `Software\Microsoft\EdgeUpdate\Clients\` + wv2GUID},
+	}
+	for _, c := range checks {
+		k, err := registry.OpenKey(c.root, c.path, registry.QUERY_VALUE)
+		if err == nil {
+			pv, _, verr := k.GetStringValue("pv")
+			_ = k.Close()
+			if verr == nil && pv != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func runUI(ctrl *app.Controller) {
 	runtime.LockOSThread()
 
@@ -152,17 +176,20 @@ func runUI(ctrl *app.Controller) {
 		dataPath = ""
 	}
 
-	w := webview2.NewWithOptions(webview2.WebViewOptions{
-		Debug:     false,
-		AutoFocus: true,
-		DataPath:  dataPath,
-		WindowOptions: webview2.WindowOptions{
-			Title:  "YggMumble — Private Voice Launcher",
-			Width:  940,
-			Height: 700,
-			Center: true,
-		},
-	})
+	var w webview2.WebView
+	if hasWebView2Runtime() {
+		w = webview2.NewWithOptions(webview2.WebViewOptions{
+			Debug:     false,
+			AutoFocus: true,
+			DataPath:  dataPath,
+			WindowOptions: webview2.WindowOptions{
+				Title:  "YggMumble — Private Voice Launcher",
+				Width:  940,
+				Height: 700,
+				Center: true,
+			},
+		})
+	}
 	if w == nil {
 		ctrl.Logf("WebView2 Runtime not available; opening UI in default browser at %s", url)
 		_ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start()

@@ -148,25 +148,38 @@ func installFromGitHubMSI(ctx context.Context, logFn func(string), portable bool
 		return err
 	}
 
-	var msiURL, msiName string
+	var assetURL, assetName string
 	for _, a := range release.Assets {
 		lower := strings.ToLower(a.Name)
-		if strings.HasSuffix(lower, ".msi") && strings.Contains(lower, "client") && strings.Contains(lower, "x64") {
-			msiURL = a.BrowserDownloadURL
-			msiName = a.Name
+		if (strings.HasSuffix(lower, ".msi") || strings.HasSuffix(lower, ".exe")) && strings.Contains(lower, "client") && strings.Contains(lower, "x64") {
+			assetURL = a.BrowserDownloadURL
+			assetName = a.Name
 			break
 		}
 	}
-	if msiURL == "" {
-		return fmt.Errorf("no x64 client .msi found in Mumble release %s", release.TagName)
+	if assetURL == "" {
+		return fmt.Errorf("no x64 client installer (.msi or .exe) found in Mumble release %s", release.TagName)
 	}
 
-	tmpPath := filepath.Join(os.TempDir(), msiName)
-	logFn(fmt.Sprintf("Downloading %s (%s)...", msiName, release.TagName))
-	if err := downloadFile(ctx, msiURL, tmpPath); err != nil {
-		return fmt.Errorf("download Mumble MSI: %w", err)
+	tmpPath := filepath.Join(os.TempDir(), assetName)
+	logFn(fmt.Sprintf("Downloading %s (%s)...", assetName, release.TagName))
+	if err := downloadFile(ctx, assetURL, tmpPath); err != nil {
+		return fmt.Errorf("download Mumble installer: %w", err)
 	}
 	defer os.Remove(tmpPath)
+
+	if strings.HasSuffix(strings.ToLower(assetName), ".exe") {
+		logFn("Installing Mumble silently (.exe)...")
+		out, err := hiddenCmd(tmpPath, "/install", "/quiet", "/norestart").CombinedOutput()
+		if err != nil || !IsInstalled() {
+			out2, err2 := hiddenCmd(tmpPath, "/S").CombinedOutput()
+			if err2 != nil && !IsInstalled() {
+				return fmt.Errorf("installer failed: %v (%s / %s)", err, strings.TrimSpace(string(out)), strings.TrimSpace(string(out2)))
+			}
+		}
+		logFn("Mumble installed successfully.")
+		return nil
+	}
 
 	if portable {
 		if appData := os.Getenv("APPDATA"); appData != "" {
