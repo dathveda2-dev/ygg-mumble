@@ -51,7 +51,7 @@ It lets you and your friends talk over private, end-to-end encrypted voice chat 
 ### 1. Install Dependencies
 - **Gentoo**:
   ```bash
-  sudo emerge --ask net-vpn/yggdrasil-go net-voip/mumble net-voip/murmur
+  sudo emerge --ask net-p2p/yggdrasil-go net-voip/mumble net-voip/murmur
   ```
 - **Debian / Ubuntu**:
   ```bash

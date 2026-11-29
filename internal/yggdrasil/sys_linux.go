@@ -141,5 +141,5 @@ func InstallLatest(ctx context.Context, logFn func(string)) error {
 		logFn("Yggdrasil is already installed.")
 		return nil
 	}
-	return fmt.Errorf("install via Gentoo Portage: `sudo emerge --ask net-vpn/yggdrasil-go`")
+	return fmt.Errorf("install via Gentoo Portage: `sudo emerge --ask net-p2p/yggdrasil-go`")
 }
