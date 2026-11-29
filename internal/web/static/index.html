@@ -207,14 +207,15 @@
       <section class="card">
         <div class="row-between">
           <div>
-            <h2>Windows Safety (Firewall Shield)</h2>
-            <p class="muted">Blocks all unsolicited inbound connections from the global Yggdrasil network (<code>200::/7</code>) while allowing outbound Mumble voice traffic.</p>
+            <h2>Built-In Zero-Trust Yggdrasil Firewall</h2>
+            <p class="muted">Zero TUN device, zero OS firewall needed. Blocks 100% of unsolicited <code>200::/7</code> traffic inside the app.</p>
           </div>
-          <label class="switch">
-            <input id="chkShield" type="checkbox" />
-            <span class="slider"></span>
-          </label>
+          <span id="fwCounters" class="action-badge">Allowed: 0 · Blocked: 0</span>
         </div>
+        <label class="field" style="margin-top: 12px;">
+          <span>Allowed Friends IPv6 Allowlist (comma-separated, leave blank to allow anyone with password)</span>
+          <input id="advAllowedIPv6" type="text" placeholder="200:xxxx::1, 200:yyyy::2" />
+        </label>
       </section>
 
       <section class="card">

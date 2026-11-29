@@ -49,7 +49,7 @@ func WriteServerINI(iniPath, dataDir string, opts ServerOptions) error {
 database=%s
 logfile=%s
 port=%s
-host=
+host=127.0.0.1
 serverpassword=%s
 users=%d
 registerName=%s

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -14,7 +13,7 @@ import (
 	"time"
 
 	"ygg-mumble-win/internal/config"
-	"ygg-mumble-win/internal/firewall"
+	"ygg-mumble-win/internal/embeddedygg"
 	"ygg-mumble-win/internal/mumble"
 	"ygg-mumble-win/internal/peers"
 	"ygg-mumble-win/internal/server"
@@ -36,6 +35,10 @@ type Controller struct {
 	logs          []string
 	currentAction string
 	hooks         PlatformHooks
+	node          *embeddedygg.Node
+	fwPolicy      *embeddedygg.FirewallPolicy
+	hostFwd       *embeddedygg.HostForwarder
+	clientTun     *embeddedygg.ClientTunnel
 }
 
 // StatusResponse is returned by getStatus.
@@ -51,6 +54,8 @@ type StatusResponse struct {
 	ServerRunning     bool                 `json:"serverRunning"`
 	PasswordGenMethod string               `json:"passwordGenMethod"`
 	FirewallShield    bool                 `json:"firewallShield"`
+	FirewallAllowed   int64                `json:"firewallAllowed"`
+	FirewallBlocked   int64                `json:"firewallBlocked"`
 	CurrentAction   string               `json:"currentAction"`
 	Self            yggdrasil.SelfInfo   `json:"self"`
 	Peers           []yggdrasil.PeerInfo `json:"peers"`
@@ -66,11 +71,15 @@ func NewController(hooks PlatformHooks) *Controller {
 		cfg:           cfg,
 		currentAction: "Idle",
 		hooks:         hooks,
+		node:          &embeddedygg.Node{},
+		fwPolicy:      embeddedygg.NewFirewallPolicy(cfg.AllowedFriendsIPv6),
+		hostFwd:       &embeddedygg.HostForwarder{},
+		clientTun:     &embeddedygg.ClientTunnel{},
 	}
 	if err != nil {
 		c.Logf("Warning: failed to load config: %v", err)
 	} else {
-		c.Logf("YggMumble ready.")
+		c.Logf("YggMumble ready (Built-in Userspace Yggdrasil + Zero-Trust Firewall).")
 	}
 	return c
 }
@@ -243,47 +252,41 @@ func (c *Controller) getStatus(ctx context.Context) StatusResponse {
 		isAdmin = c.hooks.IsAdmin()
 	}
 
-	yggInst := yggdrasil.IsInstalled()
-	yggStat := yggdrasil.ServiceStatus()
+	yggInst := true
+	yggStat := "stopped"
+	if c.node.IsRunning() {
+		yggStat = "running"
+	}
 	mumbleInst := mumble.IsInstalled()
 	mumbleRun := mumble.IsRunning()
-	shield := firewall.IsShieldEnabled()
+	shield := true
 
-	var self yggdrasil.SelfInfo
-	var peerList []yggdrasil.PeerInfo
+	self := c.node.Self()
+	peerList := c.node.Peers()
 	connected := 0
-
-	if yggStat == "running" {
-		admin := &yggdrasil.AdminClient{Endpoint: cfg.AdminListen}
-		if s, err := admin.GetSelf(ctx); err == nil {
-			self = s
-		}
-		if p, err := admin.GetPeers(ctx); err == nil {
-			peerList = p
-			for _, item := range p {
-				if item.Up {
-					connected++
-				}
-			}
+	for _, item := range peerList {
+		if item.Up {
+			connected++
 		}
 	}
 
 	var serverPing int64 = -1
 	if yggStat == "running" && strings.TrimSpace(cfg.ServerHost) != "" {
 		host := strings.Trim(strings.TrimSpace(cfg.ServerHost), "[]")
-		port := cfg.ServerPort
-		if port == "" {
-			port = "64738"
+		p, err := strconv.Atoi(strings.TrimSpace(cfg.ServerPort))
+		if err != nil || p <= 0 {
+			p = 64738
 		}
 		start := time.Now()
-		d := net.Dialer{Timeout: 1500 * time.Millisecond}
-		if conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, port)); err == nil {
+		pctx, pcancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		if conn, err := c.node.DialTCP(pctx, host, uint16(p)); err == nil {
 			conn.Close()
 			serverPing = time.Since(start).Milliseconds()
 			if serverPing < 1 {
 				serverPing = 1
 			}
 		}
+		pcancel()
 	}
 
 	return StatusResponse{
@@ -298,6 +301,8 @@ func (c *Controller) getStatus(ctx context.Context) StatusResponse {
 		ServerRunning:     server.IsRunning(),
 		PasswordGenMethod: server.PasswordGenMethod(),
 		FirewallShield:    shield,
+		FirewallAllowed:   c.fwPolicy.AllowedConns.Load(),
+		FirewallBlocked:   c.fwPolicy.BlockedConns.Load(),
 		CurrentAction:   c.getAction(),
 		Self:            self,
 		Peers:           peerList,
@@ -324,21 +329,15 @@ func (c *Controller) saveConfig(cfg config.AppConfig) (StatusResponse, error) {
 	c.mu.Lock()
 	c.cfg = cfg
 	c.mu.Unlock()
-	_ = yggdrasil.SetAutoStart(cfg.AutoStartYggdrasil)
+	c.fwPolicy.SetAllowed(cfg.AllowedFriendsIPv6)
 	c.Logf("Settings saved.")
 	return c.getStatus(context.Background()), nil
 }
 
 func (c *Controller) installAll(ctx context.Context) (StatusResponse, error) {
-	c.Logf("Starting one-click setup...")
-
-	if !yggdrasil.IsInstalled() {
-		if err := yggdrasil.InstallLatest(ctx, func(s string) { c.Logf("%s", s) }); err != nil {
-			return StatusResponse{}, err
-		}
-	} else {
-		c.Logf("Yggdrasil is already installed.")
-	}
+	c.setAction("Installing...")
+	defer c.setAction("Idle")
+	c.Logf("Starting one-click setup (Built-in Yggdrasil + Zero-Trust Firewall)...")
 
 	c.mu.Lock()
 	cfg := c.cfg
@@ -349,6 +348,7 @@ func (c *Controller) installAll(ctx context.Context) (StatusResponse, error) {
 		c.Logf("Finding fastest public Yggdrasil peers...")
 		candidates := peers.FetchPublicPeers(ctx)
 		best := peers.ProbePeers(ctx, candidates, 3)
+		selectedPeers = nil
 		for _, b := range best {
 			selectedPeers = append(selectedPeers, b.URI)
 			c.Logf("Selected peer %s (%dms)", b.URI, b.LatencyMs)
@@ -360,23 +360,10 @@ func (c *Controller) installAll(ctx context.Context) (StatusResponse, error) {
 		c.mu.Unlock()
 	}
 
-	if err := yggdrasil.EnsureConfig(selectedPeers, cfg.AdminListen); err != nil {
-		c.Logf("Warning: EnsureConfig: %v", err)
-	}
-
-	if cfg.FirewallShield {
-		if err := firewall.EnableShield(c.activeHostPort(cfg)); err != nil {
-			c.Logf("Warning: Firewall shield: %v", err)
-		} else {
-			c.Logf("Windows Firewall Shield enabled (inbound 200::/7 blocked).")
-		}
-	}
-
-	_ = yggdrasil.SetAutoStart(cfg.AutoStartYggdrasil)
-	if err := yggdrasil.RestartService(); err != nil {
-		c.Logf("Warning: Start Yggdrasil: %v", err)
+	if err := c.node.Start(selectedPeers); err != nil {
+		c.Logf("Warning: Start embedded Yggdrasil: %v", err)
 	} else {
-		c.Logf("Yggdrasil service is running.")
+		c.Logf("Built-in Yggdrasil running (%s).", c.node.Self().Address)
 	}
 
 	if !mumble.IsInstalled() {
@@ -396,27 +383,36 @@ func (c *Controller) connectAndJoin(ctx context.Context) (StatusResponse, error)
 	cfg := c.cfg
 	c.mu.Unlock()
 
-	if cfg.FirewallShield && !firewall.IsShieldEnabled() {
-		if err := firewall.EnableShield(c.activeHostPort(cfg)); err != nil {
-			c.Logf("Warning: Firewall shield: %v", err)
-		} else {
-			c.Logf("Windows Firewall Shield enabled.")
-		}
-	}
-
-	if yggdrasil.IsInstalled() && yggdrasil.ServiceStatus() != "running" {
-		c.Logf("Starting Yggdrasil service...")
-		if err := yggdrasil.StartService(); err != nil {
+	if !c.node.IsRunning() {
+		c.Logf("Starting built-in Yggdrasil...")
+		if err := c.node.Start(cfg.CustomPeers); err != nil {
 			return StatusResponse{}, err
 		}
 	}
 
-	uri, err := cfg.BuildMumbleURI()
+	remoteHost := strings.Trim(strings.TrimSpace(cfg.ServerHost), "[]")
+	if remoteHost == "" {
+		return StatusResponse{}, fmt.Errorf("server host is empty")
+	}
+	rport, err := strconv.Atoi(strings.TrimSpace(cfg.ServerPort))
+	if err != nil || rport <= 0 {
+		rport = 64738
+	}
+
+	localPort, err := c.clientTun.Start(c.node, remoteHost, uint16(rport))
+	if err != nil {
+		return StatusResponse{}, fmt.Errorf("start client tunnel: %w", err)
+	}
+
+	localCfg := cfg
+	localCfg.ServerHost = "127.0.0.1"
+	localCfg.ServerPort = strconv.Itoa(localPort)
+	uri, err := localCfg.BuildMumbleURI()
 	if err != nil {
 		return StatusResponse{}, err
 	}
 
-	c.Logf("Launching Mumble -> %s", uri)
+	c.Logf("Launching Mumble via zero-trust tunnel 127.0.0.1:%d -> [%s]:%d", localPort, remoteHost, rport)
 	if err := mumble.Launch(uri); err != nil {
 		return StatusResponse{}, err
 	}
@@ -424,14 +420,17 @@ func (c *Controller) connectAndJoin(ctx context.Context) (StatusResponse, error)
 }
 
 func (c *Controller) toggleYggdrasil() (StatusResponse, error) {
-	if yggdrasil.ServiceStatus() == "running" {
-		c.Logf("Stopping Yggdrasil service...")
-		if err := yggdrasil.StopService(); err != nil {
-			return StatusResponse{}, err
-		}
+	if c.node.IsRunning() {
+		c.Logf("Stopping built-in Yggdrasil...")
+		c.clientTun.Stop()
+		c.hostFwd.Stop()
+		_ = c.node.Stop()
 	} else {
-		c.Logf("Starting Yggdrasil service...")
-		if err := yggdrasil.StartService(); err != nil {
+		c.mu.Lock()
+		cfg := c.cfg
+		c.mu.Unlock()
+		c.Logf("Starting built-in Yggdrasil...")
+		if err := c.node.Start(cfg.CustomPeers); err != nil {
 			return StatusResponse{}, err
 		}
 	}
@@ -439,24 +438,7 @@ func (c *Controller) toggleYggdrasil() (StatusResponse, error) {
 }
 
 func (c *Controller) setFirewallShield(enabled bool) (StatusResponse, error) {
-	c.mu.Lock()
-	cfg := c.cfg
-	c.mu.Unlock()
-	if enabled {
-		if err := firewall.EnableShield(c.activeHostPort(cfg)); err != nil {
-			return StatusResponse{}, err
-		}
-		c.Logf("Windows Firewall Shield enabled.")
-	} else {
-		if err := firewall.DisableShield(); err != nil {
-			return StatusResponse{}, err
-		}
-		c.Logf("Windows Firewall Shield disabled.")
-	}
-	c.mu.Lock()
-	c.cfg.FirewallShield = enabled
-	_ = config.Save(c.cfg)
-	c.mu.Unlock()
+	c.Logf("Built-in Zero-Trust Firewall is always active (no TUN device, 0 OS ports exposed).")
 	return c.getStatus(context.Background()), nil
 }
 
@@ -476,15 +458,12 @@ func (c *Controller) autoSelectPeers(ctx context.Context) (StatusResponse, error
 
 	c.mu.Lock()
 	c.cfg.CustomPeers = uris
-	cfg := c.cfg
-	_ = config.Save(cfg)
+	_ = config.Save(c.cfg)
 	c.mu.Unlock()
 
-	if err := yggdrasil.EnsureConfig(uris, cfg.AdminListen); err != nil {
-		c.Logf("Warning: updating yggdrasil.conf: %v", err)
-	}
-	if yggdrasil.ServiceStatus() == "running" {
-		_ = yggdrasil.RestartService()
+	if c.node.IsRunning() {
+		_ = c.node.Stop()
+		_ = c.node.Start(uris)
 	}
 	return c.getStatus(ctx), nil
 }
@@ -496,17 +475,14 @@ func (c *Controller) addPeer(ctx context.Context, uri string) (StatusResponse, e
 	}
 	c.mu.Lock()
 	c.cfg.CustomPeers = append(c.cfg.CustomPeers, uri)
-	cfg := c.cfg
-	_ = config.Save(cfg)
+	_ = config.Save(c.cfg)
 	c.mu.Unlock()
 
-	if yggdrasil.ServiceStatus() == "running" {
-		admin := &yggdrasil.AdminClient{Endpoint: cfg.AdminListen}
-		if err := admin.AddPeer(ctx, uri); err != nil {
-			c.Logf("Admin addPeer failed: %v", err)
+	if c.node.IsRunning() {
+		if err := c.node.AddPeer(uri); err != nil {
+			c.Logf("AddPeer failed: %v", err)
 		}
 	}
-	_ = yggdrasil.EnsureConfig(cfg.CustomPeers, cfg.AdminListen)
 	c.Logf("Added peer: %s", uri)
 	return c.getStatus(ctx), nil
 }
@@ -520,15 +496,12 @@ func (c *Controller) removePeer(ctx context.Context, uri string) (StatusResponse
 		}
 	}
 	c.cfg.CustomPeers = filtered
-	cfg := c.cfg
-	_ = config.Save(cfg)
+	_ = config.Save(c.cfg)
 	c.mu.Unlock()
 
-	if yggdrasil.ServiceStatus() == "running" {
-		admin := &yggdrasil.AdminClient{Endpoint: cfg.AdminListen}
-		_ = admin.RemovePeer(ctx, uri)
+	if c.node.IsRunning() {
+		_ = c.node.RemovePeer(uri)
 	}
-	_ = yggdrasil.EnsureConfig(cfg.CustomPeers, cfg.AdminListen)
 	c.Logf("Removed peer: %s", uri)
 	return c.getStatus(ctx), nil
 }
@@ -543,17 +516,17 @@ func (c *Controller) disconnectAll(ctx context.Context) (StatusResponse, error) 
 			c.Logf("Warning: close Mumble: %v", err)
 		}
 	}
+	c.clientTun.Stop()
+	c.hostFwd.Stop()
 	if server.IsRunning() {
 		c.Logf("Stopping local Mumble Server...")
 		_ = server.Stop()
 	}
-	if yggdrasil.ServiceStatus() == "running" {
-		c.Logf("Stopping Yggdrasil service...")
-		if err := yggdrasil.StopService(); err != nil {
-			c.Logf("Warning: stop Yggdrasil: %v", err)
-		}
+	if c.node.IsRunning() {
+		c.Logf("Stopping built-in Yggdrasil...")
+		_ = c.node.Stop()
 	}
-	c.Logf("Disconnected cleanly (Firewall Shield remains active).")
+	c.Logf("Disconnected cleanly.")
 	return c.getStatus(ctx), nil
 }
 
@@ -570,15 +543,15 @@ func (c *Controller) cleanShutdown(ctx context.Context) (StatusResponse, error) 
 			c.Logf("Warning: close Mumble: %v", err)
 		}
 	}
+	c.clientTun.Stop()
+	c.hostFwd.Stop()
 	if server.IsRunning() {
 		c.Logf("Stopping local Mumble Server...")
 		_ = server.Stop()
 	}
-	if yggdrasil.ServiceStatus() == "running" {
-		c.Logf("Stopping Yggdrasil service...")
-		if err := yggdrasil.StopService(); err != nil {
-			c.Logf("Warning: stop Yggdrasil: %v", err)
-		}
+	if c.node.IsRunning() {
+		c.Logf("Stopping built-in Yggdrasil...")
+		_ = c.node.Stop()
 	}
 	c.Logf("Clean shutdown complete.")
 	st := c.getStatus(ctx)
@@ -611,9 +584,12 @@ func (c *Controller) startServer(ctx context.Context) (StatusResponse, error) {
 		return StatusResponse{}, fmt.Errorf("Mumble Server is not installed yet")
 	}
 
-	if yggdrasil.IsInstalled() && yggdrasil.ServiceStatus() != "running" {
-		c.Logf("Starting Yggdrasil service for hosted server...")
-		if err := yggdrasil.StartService(); err != nil {
+	if !c.node.IsRunning() {
+		c.Logf("Starting built-in Yggdrasil for hosted server...")
+		c.mu.Lock()
+		peersList := c.cfg.CustomPeers
+		c.mu.Unlock()
+		if err := c.node.Start(peersList); err != nil {
 			return StatusResponse{}, err
 		}
 	}
@@ -658,22 +634,20 @@ func (c *Controller) startServer(ctx context.Context) (StatusResponse, error) {
 		return StatusResponse{}, err
 	}
 
-	if cfg.FirewallShield {
-		p, _ := strconv.Atoi(strings.TrimSpace(cfg.HostPort))
-		if p <= 0 {
-			p = 64738
-		}
-		if err := firewall.EnableShield(p); err != nil {
-			c.Logf("Warning: Firewall shield: %v", err)
-		} else {
-			c.Logf("Firewall Shield updated: allowing Mumble Server port %d (TCP/UDP).", p)
-		}
-	}
-
 	if err := server.Start(iniPath, cfg.HostSuperUserPass); err != nil {
 		return StatusResponse{}, err
 	}
-	c.Logf("Mumble Server started on port %s.", cfg.HostPort)
+
+	p, _ := strconv.Atoi(strings.TrimSpace(cfg.HostPort))
+	if p <= 0 {
+		p = 64738
+	}
+	c.fwPolicy.SetAllowed(cfg.AllowedFriendsIPv6)
+	if err := c.hostFwd.Start(c.node, uint16(p), c.fwPolicy); err != nil {
+		_ = server.Stop()
+		return StatusResponse{}, err
+	}
+	c.Logf("Mumble Server bound to 127.0.0.1:%d and exposed ONLY via built-in Yggdrasil firewall.", p)
 	return c.getStatus(ctx), nil
 }
 
@@ -681,17 +655,11 @@ func (c *Controller) stopServer(ctx context.Context) (StatusResponse, error) {
 	c.setAction("Stopping Server...")
 	defer c.setAction("Idle")
 
+	c.hostFwd.Stop()
 	if err := server.Stop(); err != nil {
 		return StatusResponse{}, err
 	}
 	c.Logf("Mumble Server stopped.")
-
-	c.mu.Lock()
-	cfg := c.cfg
-	c.mu.Unlock()
-	if cfg.FirewallShield {
-		_ = firewall.EnableShield(0)
-	}
 	return c.getStatus(ctx), nil
 }
 

@@ -41,9 +41,9 @@ function renderStatus(st) {
   badge.textContent = action;
   badge.className = action === "Idle" ? "action-badge" : "action-badge busy";
 
-  // Admin banner
+  // Admin banner (only needed on Windows if Mumble isn't installed yet)
   const banner = document.getElementById("adminBanner");
-  if (!st.isAdmin && st.os === "windows") {
+  if (!st.isAdmin && st.os === "windows" && (!st.mumbleInstalled || !st.serverInstalled)) {
     banner.classList.remove("hidden");
   } else {
     banner.classList.add("hidden");
@@ -67,7 +67,7 @@ function renderStatus(st) {
 
   const upPeers = st.connectedPeers || 0;
   setTile("dotPeers", "valPeers", upPeers > 0 ? "ok" : (st.yggStatus === "running" ? "warn" : "neutral"), `${upPeers} Up`);
-  setTile("dotShield", "valShield", st.firewallShield ? "ok" : "warn", st.firewallShield ? "Protected" : "Off");
+  setTile("dotShield", "valShield", "ok", "Built-In · Active");
   setTile("dotMumbleInst", "valMumbleInst", st.mumbleInstalled ? "ok" : "err", st.mumbleInstalled ? "Installed" : "Missing");
   setTile("dotMumbleRun", "valMumbleRun", st.mumbleRunning ? "ok" : "neutral", st.mumbleRunning ? "Running" : "Stopped");
 
@@ -103,7 +103,8 @@ function renderStatus(st) {
   setIfUnfocused("advPort", currentConfig.serverPort || "64738");
   setIfUnfocused("advChannel", currentConfig.channel);
   setIfUnfocused("advAdminListen", currentConfig.adminListen || "tcp://127.0.0.1:9001");
-  document.getElementById("chkShield").checked = !!st.firewallShield;
+  setIfUnfocused("advAllowedIPv6", (currentConfig.allowedFriendsIPv6 || []).join(", "));
+  document.getElementById("fwCounters").textContent = `Allowed: ${st.firewallAllowed || 0} · Blocked: ${st.firewallBlocked || 0}`;
   document.getElementById("chkAutoStart").checked = !!currentConfig.autoStartYggdrasil;
 
   document.getElementById("advIPv6").textContent = (st.self && st.self.address) || "Not running";
@@ -178,6 +179,7 @@ function gatherConfig() {
     hostMaxUsers: parseInt(document.getElementById("hostMaxUsers").value.trim(), 10) || 20,
     hostPassword: document.getElementById("hostPassword").value,
     hostSuperUserPass: document.getElementById("hostSuperPw").value,
+    allowedFriendsIPv6: document.getElementById("advAllowedIPv6").value.split(",").map(s => s.trim()).filter(Boolean),
   };
 }
 
@@ -251,13 +253,6 @@ document.getElementById("btnSaveAdv").addEventListener("click", e => withBusy(e.
   showToast("Settings saved");
   return st;
 }));
-document.getElementById("chkShield").addEventListener("change", async e => {
-  try {
-    renderStatus(await invoke("setFirewallShield", { enabled: e.target.checked }));
-  } catch (err) {
-    showToast(err.message, true);
-  }
-});
 document.getElementById("btnAddPeer").addEventListener("click", async () => {
   const input = document.getElementById("inputNewPeer");
   if (!input.value.trim()) return;

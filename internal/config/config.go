@@ -35,6 +35,7 @@ type AppConfig struct {
 	HostSuperUserPass  string   `json:"hostSuperUserPass"`
 	HostMaxUsers       int      `json:"hostMaxUsers"`
 	HostWelcomeText    string   `json:"hostWelcomeText"`
+	AllowedFriendsIPv6 []string `json:"allowedFriendsIPv6"`
 }
 
 // DefaultConfig returns a sensible default configuration, honoring build-time overrides.
@@ -58,6 +59,7 @@ func DefaultConfig() AppConfig {
 		HostPort:           "64738",
 		HostMaxUsers:       20,
 		HostWelcomeText:    "Welcome to YggMumble!",
+		AllowedFriendsIPv6: []string{},
 	}
 }
 
@@ -136,6 +138,9 @@ func LoadFrom(path string) (AppConfig, error) {
 	}
 	if cfg.HostWelcomeText == "" {
 		cfg.HostWelcomeText = "Welcome to YggMumble!"
+	}
+	if cfg.AllowedFriendsIPv6 == nil {
+		cfg.AllowedFriendsIPv6 = []string{}
 	}
 	return cfg, nil
 }
