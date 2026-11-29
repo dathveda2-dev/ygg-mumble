@@ -4,7 +4,9 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 )
 
@@ -25,6 +27,9 @@ func cleanupLegacyOSFirewall() {
 }
 
 func scheduleSelfDelete(exePath string) {
+	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+		_ = os.RemoveAll(filepath.Join(localAppData, "YggMumble"))
+	}
 	if exePath == "" {
 		return
 	}

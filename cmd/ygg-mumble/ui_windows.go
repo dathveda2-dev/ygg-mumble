@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"syscall"
 	"unsafe"
 
@@ -20,7 +24,10 @@ import (
 	"ygg-mumble-win/internal/web"
 )
 
-var activeWebView webview2.WebView
+var (
+	activeWebView  webview2.WebView
+	fallbackServer *http.Server
+)
 
 func platformHooks() app.PlatformHooks {
 	return app.PlatformHooks{
@@ -31,9 +38,13 @@ func platformHooks() app.PlatformHooks {
 				activeWebView.Dispatch(func() {
 					activeWebView.Terminate()
 				})
-			} else {
-				os.Exit(0)
+				return
 			}
+			if fallbackServer != nil {
+				_ = fallbackServer.Shutdown(context.Background())
+				return
+			}
+			os.Exit(0)
 		},
 	}
 }
@@ -89,6 +100,8 @@ func elevateSelfWindows() error {
 }
 
 func runUI(ctrl *app.Controller) {
+	runtime.LockOSThread()
+
 	sub, err := fs.Sub(web.StaticFS, "static")
 	if err != nil {
 		log.Fatal(err)
@@ -102,13 +115,47 @@ func runUI(ctrl *app.Controller) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.FS(sub)))
+	mux.HandleFunc("/api/invoke", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Method  string          `json:"method"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := ctrl.Dispatch(req.Method, req.Payload)
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(res)
+	})
+
+	srv := &http.Server{Handler: mux}
+	fallbackServer = srv
 	go func() {
-		_ = http.Serve(ln, mux)
+		_ = srv.Serve(ln)
 	}()
+
+	url := "http://" + ln.Addr().String() + "/"
+	dataPath := filepath.Join(os.Getenv("LOCALAPPDATA"), "YggMumble", "WebView2")
+	if os.Getenv("LOCALAPPDATA") != "" {
+		_ = os.MkdirAll(dataPath, 0o755)
+	} else {
+		dataPath = ""
+	}
 
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:     false,
 		AutoFocus: true,
+		DataPath:  dataPath,
 		WindowOptions: webview2.WindowOptions{
 			Title:  "YggMumble — Private Voice Launcher",
 			Width:  940,
@@ -117,7 +164,9 @@ func runUI(ctrl *app.Controller) {
 		},
 	})
 	if w == nil {
-		log.Fatalln("Failed to initialize WebView2. Please ensure Microsoft Edge WebView2 Runtime is installed.")
+		ctrl.Logf("WebView2 Runtime not available; opening UI in default browser at %s", url)
+		_ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start()
+		select {}
 	}
 	activeWebView = w
 	defer w.Destroy()
@@ -138,6 +187,6 @@ func runUI(ctrl *app.Controller) {
 		return string(b), nil
 	})
 
-	w.Navigate("http://" + ln.Addr().String() + "/")
+	w.Navigate(url)
 	w.Run()
 }
