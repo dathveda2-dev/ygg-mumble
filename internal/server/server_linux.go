@@ -3,10 +3,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -49,35 +51,63 @@ func IsRunning() bool {
 		exec.Command("pgrep", "-x", "mumble-server").Run() == nil
 }
 
+func detectServerFlags(exe string) (iniFlag, fgFlag, supwFlag string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, exe, "--help").CombinedOutput()
+	if strings.Contains(string(out), "--set-su-pw") {
+		return "--ini", "--foreground", "--set-su-pw"
+	}
+	return "-ini", "-fg", "-supw"
+}
+
 func Start(iniPath, superUserPass string) error {
 	if IsRunning() {
 		return nil
 	}
 	exe := FindExecutable()
 	if exe == "" {
-		return fmt.Errorf("murmurd not found; on Gentoo run: sudo emerge --ask net-voip/murmur")
+		return fmt.Errorf("murmurd / mumble-server not found; on Gentoo run: sudo emerge --ask net-voip/murmur")
 	}
+	iniFlag, fgFlag, supwFlag := detectServerFlags(exe)
+
 	if superUserPass != "" {
-		_ = exec.Command(exe, "-ini", iniPath, "-supw", superUserPass).Run()
+		sctx, scancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = exec.CommandContext(sctx, exe, iniFlag, iniPath, supwFlag, superUserPass).Run()
+		scancel()
 	}
-	cmd := exec.Command(exe, "-ini", iniPath, "-fg")
+
+	var stderrBuf bytes.Buffer
+	cmd := exec.Command(exe, iniFlag, iniPath, fgFlag)
+	cmd.Stderr = &stderrBuf
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start murmurd: %w", err)
+		return fmt.Errorf("start mumble-server: %w", err)
 	}
 	procMu.Lock()
 	procCmd = cmd
 	procMu.Unlock()
 
+	exited := make(chan error, 1)
 	go func() {
-		_ = cmd.Wait()
+		err := cmd.Wait()
 		procMu.Lock()
 		if procCmd == cmd {
 			procCmd = nil
 		}
 		procMu.Unlock()
+		exited <- err
 	}()
-	time.Sleep(400 * time.Millisecond)
-	return nil
+
+	select {
+	case err := <-exited:
+		msg := strings.TrimSpace(stderrBuf.String())
+		if msg != "" {
+			return fmt.Errorf("mumble-server exited immediately: %s", msg)
+		}
+		return fmt.Errorf("mumble-server exited immediately: %v", err)
+	case <-time.After(600 * time.Millisecond):
+		return nil
+	}
 }
 
 func Stop() error {
@@ -91,6 +121,7 @@ func Stop() error {
 		time.Sleep(300 * time.Millisecond)
 	}
 	_ = exec.Command("pkill", "-TERM", "-x", "murmurd").Run()
+	_ = exec.Command("pkill", "-TERM", "-x", "mumble-server").Run()
 	return nil
 }
 

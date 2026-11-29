@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -78,6 +79,18 @@ func IsRunning() bool {
 	return false
 }
 
+func detectServerFlags(exe string) (iniFlag, fgFlag, supwFlag string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "--help")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	out, _ := cmd.CombinedOutput()
+	if strings.Contains(string(out), "--set-su-pw") {
+		return "--ini", "--foreground", "--set-su-pw"
+	}
+	return "-ini", "-fg", "-supw"
+}
+
 func Start(iniPath, superUserPass string) error {
 	if IsRunning() {
 		return nil
@@ -86,10 +99,19 @@ func Start(iniPath, superUserPass string) error {
 	if exe == "" {
 		return fmt.Errorf("mumble-server.exe not found; install Mumble Server first")
 	}
+	iniFlag, fgFlag, supwFlag := detectServerFlags(exe)
+
 	if superUserPass != "" {
-		_ = hiddenCmd(exe, "-ini", iniPath, "-supw", superUserPass).Run()
+		sctx, scancel := context.WithTimeout(context.Background(), 10*time.Second)
+		scmd := exec.CommandContext(sctx, exe, iniFlag, iniPath, supwFlag, superUserPass)
+		scmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+		_ = scmd.Run()
+		scancel()
 	}
-	cmd := hiddenCmd(exe, "-ini", iniPath, "-fg")
+
+	var stderrBuf bytes.Buffer
+	cmd := hiddenCmd(exe, iniFlag, iniPath, fgFlag)
+	cmd.Stderr = &stderrBuf
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start mumble-server: %w", err)
 	}
@@ -97,16 +119,27 @@ func Start(iniPath, superUserPass string) error {
 	procCmd = cmd
 	procMu.Unlock()
 
+	exited := make(chan error, 1)
 	go func() {
-		_ = cmd.Wait()
+		err := cmd.Wait()
 		procMu.Lock()
 		if procCmd == cmd {
 			procCmd = nil
 		}
 		procMu.Unlock()
+		exited <- err
 	}()
-	time.Sleep(400 * time.Millisecond)
-	return nil
+
+	select {
+	case err := <-exited:
+		msg := strings.TrimSpace(stderrBuf.String())
+		if msg != "" {
+			return fmt.Errorf("mumble-server exited immediately: %s", msg)
+		}
+		return fmt.Errorf("mumble-server exited immediately: %v", err)
+	case <-time.After(600 * time.Millisecond):
+		return nil
+	}
 }
 
 func Stop() error {
