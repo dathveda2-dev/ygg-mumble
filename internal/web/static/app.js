@@ -29,6 +29,26 @@ function setTile(dotId, valId, state, text) {
   document.getElementById(valId).textContent = text;
 }
 
+const formInputIds = [
+  "simpleUsername", "simpleHost", "simplePassword",
+  "advPort", "advChannel", "advAllowedIPv6",
+  "hostName", "hostPort", "hostMaxUsers", "hostPassword", "hostSuperPw"
+];
+
+formInputIds.forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener("input", () => { el.dataset.dirty = "1"; });
+  }
+});
+
+function clearDirtyInputs() {
+  formInputIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) delete el.dataset.dirty;
+  });
+}
+
 let currentConfig = {};
 
 function renderStatus(st) {
@@ -93,7 +113,7 @@ function renderStatus(st) {
   // Simple fields
   const setIfUnfocused = (id, val) => {
     const el = document.getElementById(id);
-    if (document.activeElement !== el) el.value = val || "";
+    if (document.activeElement !== el && el.dataset.dirty !== "1") el.value = val || "";
   };
   setIfUnfocused("simpleUsername", currentConfig.username);
   setIfUnfocused("simpleHost", currentConfig.serverHost);
@@ -232,7 +252,11 @@ document.querySelectorAll("[data-copy]").forEach(btn => {
 document.getElementById("btnElevate").addEventListener("click", () => invoke("requestElevation"));
 document.getElementById("btnInstallAll").addEventListener("click", e => withBusy(e.target, () => invoke("installAll", { directDownload: false })));
 document.getElementById("btnInstallDirect").addEventListener("click", e => withBusy(e.target, () => invoke("installAll", { directDownload: true })));
-document.getElementById("btnConnectJoin").addEventListener("click", e => withBusy(e.target, () => invoke("connectAndJoin", gatherConfig())));
+document.getElementById("btnConnectJoin").addEventListener("click", e => withBusy(e.target, async () => {
+  const st = await invoke("connectAndJoin", gatherConfig());
+  clearDirtyInputs();
+  return st;
+}));
 document.getElementById("btnDisconnectAll").addEventListener("click", e => withBusy(e.target, async () => {
   const st = await invoke("disconnectAll");
   showToast("Disconnected Mumble & stopped Yggdrasil");
@@ -247,6 +271,7 @@ document.getElementById("btnToggleYgg").addEventListener("click", e => withBusy(
 document.getElementById("btnAutoPeers").addEventListener("click", e => withBusy(e.target, () => invoke("autoSelectPeers")));
 document.getElementById("btnSaveAdv").addEventListener("click", e => withBusy(e.target, async () => {
   const st = await invoke("saveConfig", gatherConfig());
+  clearDirtyInputs();
   showToast("Settings saved");
   return st;
 }));
@@ -265,20 +290,28 @@ document.getElementById("btnReinstallMumble").addEventListener("click", e => wit
 document.getElementById("btnReinstallServer").addEventListener("click", e => withBusy(e.target, () => invoke("installServer")));
 document.getElementById("btnInstallServer").addEventListener("click", e => withBusy(e.target, () => invoke("installServer")));
 document.getElementById("btnInstallServerDirect").addEventListener("click", e => withBusy(e.target, () => invoke("installServerDirect")));
-document.getElementById("btnStartServer").addEventListener("click", e => withBusy(e.target, () => invoke("startServer", gatherConfig())));
+document.getElementById("btnStartServer").addEventListener("click", e => withBusy(e.target, async () => {
+  const st = await invoke("startServer", gatherConfig());
+  clearDirtyInputs();
+  return st;
+}));
 document.getElementById("btnStopServer").addEventListener("click", e => withBusy(e.target, () => invoke("stopServer")));
 document.getElementById("btnJoinLocal").addEventListener("click", e => withBusy(e.target, () => invoke("joinLocalServer")));
 document.getElementById("btnGenHostPw").addEventListener("click", async () => {
   try {
     const res = await invoke("generatePassword");
-    document.getElementById("hostPassword").value = res.password;
+    const el = document.getElementById("hostPassword");
+    el.value = res.password;
+    el.dataset.dirty = "1";
     showToast(`Generated via ${res.method}`);
   } catch (e) { showToast(e.message, true); }
 });
 document.getElementById("btnGenSuperPw").addEventListener("click", async () => {
   try {
     const res = await invoke("generatePassword");
-    document.getElementById("hostSuperPw").value = res.password;
+    const el = document.getElementById("hostSuperPw");
+    el.value = res.password;
+    el.dataset.dirty = "1";
     showToast(`Generated via ${res.method}`);
   } catch (e) { showToast(e.message, true); }
 });
