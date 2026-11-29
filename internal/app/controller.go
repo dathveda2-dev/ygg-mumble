@@ -124,7 +124,7 @@ func (c *Controller) Dispatch(method string, rawPayload json.RawMessage) (any, e
 	timeout := 3 * time.Minute
 	switch method {
 	case "installAll", "installDirect", "installServer", "installServerDirect", "reinstallMumble":
-		timeout = 15 * time.Minute
+		timeout = 45 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

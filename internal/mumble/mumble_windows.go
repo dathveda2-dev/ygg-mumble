@@ -100,8 +100,8 @@ func InstallDirect(ctx context.Context, logFn func(string)) error {
 // Install installs Mumble silently via winget, falling back to the official GitHub MSI/EXE.
 func Install(ctx context.Context, logFn func(string)) error {
 	if _, err := exec.LookPath("winget.exe"); err == nil {
-		logFn("Installing Mumble via winget (60s timeout)...")
-		wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+		logFn("Checking winget for Mumble (20s timeout)...")
+		wctx, wcancel := context.WithTimeout(ctx, 20*time.Second)
 		cmd := exec.CommandContext(
 			wctx,
 			"winget.exe", "install",
@@ -170,7 +170,7 @@ func installFromGitHubMSI(ctx context.Context, logFn func(string), portable bool
 
 	tmpPath := filepath.Join(os.TempDir(), assetName)
 	logFn(fmt.Sprintf("Downloading %s (%s)...", assetName, release.TagName))
-	if err := downloadFile(ctx, assetURL, tmpPath); err != nil {
+	if err := downloadFileWithProgress(ctx, assetURL, tmpPath, logFn); err != nil {
 		return fmt.Errorf("download Mumble installer: %w", err)
 	}
 	defer os.Remove(tmpPath)
@@ -211,7 +211,7 @@ func installFromGitHubMSI(ctx context.Context, logFn func(string), portable bool
 	return nil
 }
 
-func downloadFile(ctx context.Context, url, dest string) error {
+func downloadFileWithProgress(ctx context.Context, url, dest string, logFn func(string)) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -230,8 +230,37 @@ func downloadFile(ctx context.Context, url, dest string) error {
 		return err
 	}
 	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
-	return err
+
+	total := resp.ContentLength
+	var downloaded int64
+	buf := make([]byte, 32*1024)
+	lastLog := time.Now()
+
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := f.Write(buf[:n]); werr != nil {
+				return werr
+			}
+			downloaded += int64(n)
+			if time.Since(lastLog) >= 5*time.Second {
+				if total > 0 {
+					pct := float64(downloaded) * 100 / float64(total)
+					logFn(fmt.Sprintf("Downloading... %.1f MB / %.1f MB (%.0f%%)", float64(downloaded)/(1024*1024), float64(total)/(1024*1024), pct))
+				} else {
+					logFn(fmt.Sprintf("Downloading... %.1f MB", float64(downloaded)/(1024*1024)))
+				}
+				lastLog = time.Now()
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+	return nil
 }
 
 // RemoveUserData deletes Mumble's user config/certificates from %APPDATA% and %LOCALAPPDATA%.
