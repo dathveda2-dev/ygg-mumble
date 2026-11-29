@@ -284,6 +284,36 @@
           <button id="btnCopyLogs" class="btn btn-sm">Copy Logs</button>
         </div>
       </section>
+
+      <section class="card highlight">
+        <h2>Danger Zone — Uninstall &amp; Leave No Trace</h2>
+        <p class="muted" style="margin-bottom: 10px;">Cleanly stops all services and removes selected components from this machine.</p>
+        <div style="display:flex; flex-direction:column; gap:7px; margin-bottom: 14px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+            <input id="chkUnAppData" type="checkbox" checked />
+            <span>Remove YggMumble config, Yggdrasil key &amp; server database</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+            <input id="chkUnPackages" type="checkbox" checked />
+            <span>Uninstall Mumble Client &amp; Server</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+            <input id="chkUnMumbleData" type="checkbox" checked />
+            <span>Remove Mumble user profiles &amp; certificates</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+            <input id="chkUnSelfDelete" type="checkbox" checked />
+            <span>Self-delete YggMumble executable on exit</span>
+          </label>
+        </div>
+        <div id="uninstallStep1" class="actions-row" style="margin-top: 0;">
+          <button id="btnUninstallPrompt" class="btn btn-danger">Uninstall Everything &amp; Leave No Trace</button>
+        </div>
+        <div id="uninstallStep2" class="actions-row hidden" style="margin-top: 0;">
+          <button id="btnUninstallConfirm" class="btn btn-primary">Confirm Permanent Wipe</button>
+          <button id="btnUninstallCancel" class="btn">Cancel</button>
+        </div>
+      </section>
     </main>
   </div>
   <script src="app.js"></script>

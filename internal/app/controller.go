@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -268,6 +269,12 @@ func (c *Controller) Dispatch(method string, rawPayload json.RawMessage) (any, e
 		return c.stopServer(ctx)
 	case "joinLocalServer":
 		return c.joinLocalServer(ctx)
+	case "uninstallAll":
+		var req UninstallRequest
+		if len(rawPayload) > 0 && string(rawPayload) != "null" {
+			_ = json.Unmarshal(rawPayload, &req)
+		}
+		return c.uninstallAll(ctx, req)
 	default:
 		return nil, fmt.Errorf("unknown method: %s", method)
 	}
@@ -719,4 +726,68 @@ func (c *Controller) joinLocalServer(ctx context.Context) (StatusResponse, error
 		return StatusResponse{}, err
 	}
 	return c.getStatus(ctx), nil
+}
+
+// UninstallRequest controls what gets removed during Uninstall Everything & Leave No Trace.
+type UninstallRequest struct {
+	RemovePackages   bool `json:"removePackages"`
+	RemoveMumbleData bool `json:"removeMumbleData"`
+	RemoveAppData    bool `json:"removeAppData"`
+	SelfDelete       bool `json:"selfDelete"`
+}
+
+func (c *Controller) uninstallAll(ctx context.Context, req UninstallRequest) (StatusResponse, error) {
+	c.setAction("Uninstalling...")
+	defer c.setAction("Idle")
+
+	if mumble.IsRunning() {
+		c.Logf("Closing Mumble gracefully...")
+		_ = mumble.CloseGracefully()
+	}
+	c.clientTun.Stop()
+	c.hostFwd.Stop()
+	if server.IsRunning() {
+		c.Logf("Stopping Mumble Server...")
+		_ = server.Stop()
+	}
+	if c.node.IsRunning() {
+		c.Logf("Stopping built-in Yggdrasil...")
+		_ = c.node.Stop()
+	}
+
+	cleanupLegacyOSFirewall()
+
+	if req.RemovePackages {
+		if err := server.Uninstall(ctx, func(s string) { c.Logf("%s", s) }); err != nil {
+			c.Logf("Server uninstall note: %v", err)
+		}
+		if err := mumble.Uninstall(ctx, req.RemoveMumbleData, func(s string) { c.Logf("%s", s) }); err != nil {
+			c.Logf("Mumble uninstall note: %v", err)
+		}
+	} else if req.RemoveMumbleData {
+		mumble.RemoveUserData(func(s string) { c.Logf("%s", s) })
+	}
+
+	if req.RemoveAppData {
+		if dir, err := config.ConfigDir(); err == nil {
+			_ = os.RemoveAll(dir)
+			c.Logf("Removed YggMumble data folder: %s", dir)
+		}
+	}
+
+	st := c.getStatus(ctx)
+
+	if req.SelfDelete {
+		c.Logf("Scheduling self-delete and exiting...")
+		if exe, err := os.Executable(); err == nil {
+			scheduleSelfDelete(exe)
+		}
+		if c.hooks.Quit != nil {
+			go func() {
+				time.Sleep(400 * time.Millisecond)
+				c.hooks.Quit()
+			}()
+		}
+	}
+	return st, nil
 }

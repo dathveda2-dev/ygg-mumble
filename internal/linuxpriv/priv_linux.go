@@ -73,3 +73,34 @@ func hasBin(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
 }
+
+// UninstallPackage removes a package using the system's package manager via pkexec/root.
+func UninstallPackage(ctx context.Context, logFn func(string), gentooAtom, debianPkg, archPkg, fedoraPkg string) error {
+	var cmdName string
+	var args []string
+
+	switch {
+	case hasBin("emerge"):
+		cmdName = "emerge"
+		args = []string{"--unmerge", gentooAtom}
+	case hasBin("apt-get"):
+		cmdName = "apt-get"
+		args = []string{"purge", "-y", debianPkg}
+	case hasBin("pacman"):
+		cmdName = "pacman"
+		args = []string{"-Rns", "--noconfirm", archPkg}
+	case hasBin("dnf"):
+		cmdName = "dnf"
+		args = []string{"remove", "-y", fedoraPkg}
+	default:
+		return fmt.Errorf("no supported package manager found")
+	}
+
+	logFn(fmt.Sprintf("Uninstalling %s via %s (Polkit auth may prompt)...", args[len(args)-1], cmdName))
+	out, err := RunRoot(ctx, cmdName, args...)
+	if err != nil {
+		return fmt.Errorf("%s failed: %v (%s)", cmdName, err, strings.TrimSpace(string(out)))
+	}
+	logFn(fmt.Sprintf("Uninstalled %s.", args[len(args)-1]))
+	return nil
+}

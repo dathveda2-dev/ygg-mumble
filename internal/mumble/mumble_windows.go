@@ -213,3 +213,40 @@ func downloadFile(ctx context.Context, url, dest string) error {
 	_, err = io.Copy(f, resp.Body)
 	return err
 }
+
+// RemoveUserData deletes Mumble's user config/certificates from %APPDATA% and %LOCALAPPDATA%.
+func RemoveUserData(logFn func(string)) {
+	for _, env := range []string{"APPDATA", "LOCALAPPDATA"} {
+		if base := os.Getenv(env); base != "" {
+			p := filepath.Join(base, "Mumble")
+			if _, err := os.Stat(p); err == nil {
+				_ = os.RemoveAll(p)
+				logFn("Removed " + p)
+			}
+		}
+	}
+}
+
+// Uninstall removes Mumble (winget, MSI, and portable) and optionally its user data.
+func Uninstall(ctx context.Context, removeUserData bool, logFn func(string)) error {
+	_ = CloseGracefully()
+
+	if _, err := exec.LookPath("winget.exe"); err == nil {
+		logFn("Checking winget for Mumble...")
+		_ = hiddenCmd("winget.exe", "uninstall", "--id", "Mumble.Mumble", "--silent", "--accept-source-agreements").Run()
+	}
+
+	// Uninstall any MSI matching DisplayName 'Mumble*' (excluding Mumble Server)
+	ps := `Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Mumble*' -and $_.DisplayName -notlike '*Server*' } | ForEach-Object { if ($_.PSChildName -match '^\{.*\}$') { Start-Process msiexec.exe -ArgumentList "/x $($_.PSChildName) /qn /norestart" -Wait -WindowStyle Hidden } }`
+	_ = hiddenCmd("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps).Run()
+
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		p := filepath.Join(appData, "YggMumble", "portable", "mumble")
+		_ = os.RemoveAll(p)
+	}
+	if removeUserData {
+		RemoveUserData(logFn)
+	}
+	logFn("Mumble client uninstalled.")
+	return nil
+}

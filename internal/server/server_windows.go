@@ -258,3 +258,15 @@ func downloadFile(ctx context.Context, url, dest string) error {
 	_, err = io.Copy(f, resp.Body)
 	return err
 }
+
+func Uninstall(ctx context.Context, logFn func(string)) error {
+	_ = Stop()
+	ps := `Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Mumble Server*' } | ForEach-Object { if ($_.PSChildName -match '^\{.*\}$') { Start-Process msiexec.exe -ArgumentList "/x $($_.PSChildName) /qn /norestart" -Wait -WindowStyle Hidden } }`
+	_ = hiddenCmd("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps).Run()
+
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		_ = os.RemoveAll(filepath.Join(appData, "YggMumble", "portable", "server"))
+	}
+	logFn("Mumble Server uninstalled.")
+	return nil
+}

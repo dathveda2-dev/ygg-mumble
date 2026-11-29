@@ -328,5 +328,27 @@ document.getElementById("btnCopyLogs").addEventListener("click", async () => {
   showToast("Logs copied");
 });
 
+document.getElementById("btnUninstallPrompt").addEventListener("click", () => {
+  document.getElementById("uninstallStep1").classList.add("hidden");
+  document.getElementById("uninstallStep2").classList.remove("hidden");
+});
+document.getElementById("btnUninstallCancel").addEventListener("click", () => {
+  document.getElementById("uninstallStep2").classList.add("hidden");
+  document.getElementById("uninstallStep1").classList.remove("hidden");
+});
+document.getElementById("btnUninstallConfirm").addEventListener("click", e => withBusy(e.target, async () => {
+  const payload = {
+    removeAppData: document.getElementById("chkUnAppData").checked,
+    removePackages: document.getElementById("chkUnPackages").checked,
+    removeMumbleData: document.getElementById("chkUnMumbleData").checked,
+    selfDelete: document.getElementById("chkUnSelfDelete").checked,
+  };
+  const st = await invoke("uninstallAll", payload);
+  showToast("Uninstall complete.");
+  document.getElementById("uninstallStep2").classList.add("hidden");
+  document.getElementById("uninstallStep1").classList.remove("hidden");
+  return st;
+}));
+
 refreshStatus();
 setInterval(refreshStatus, 4000);

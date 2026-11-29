@@ -43,3 +43,8 @@ func Install(ctx context.Context, logFn func(string)) error {
 func InstallDirect(ctx context.Context, logFn func(string)) error {
 	return fmt.Errorf("unsupported OS")
 }
+
+func RemoveUserData(logFn func(string)) {}
+func Uninstall(ctx context.Context, removeUserData bool, logFn func(string)) error {
+	return nil
+}
