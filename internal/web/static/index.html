@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YggMumble — Private Voice Launcher</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">YM</div>
+        <div>
+          <h1>YggMumble</h1>
+          <span class="subtitle">ObsidianCrimson · Private Voice</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="actionBadge" class="action-badge">Idle</span>
+        <nav class="tabs" role="tablist">
+          <button class="tab active" data-tab="simple">Simple</button>
+          <button class="tab" data-tab="host">Host Server</button>
+          <button class="tab" data-tab="advanced">Advanced</button>
+        </nav>
+        <button id="btnShutdownTop" class="btn btn-sm btn-danger" title="Close Mumble, stop Yggdrasil, save config, and exit">Shutdown Cleanly</button>
+      </div>
+    </header>
+
+    <div id="adminBanner" class="banner hidden">
+      <div>
+        <strong>Administrator rights recommended</strong> — needed to install Yggdrasil/Mumble and enable the Windows Firewall Shield.
+      </div>
+      <button id="btnElevate" class="btn btn-sm btn-primary">Restart as Admin</button>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- SIMPLE TAB -->
+    <main id="tab-simple" class="tab-panel active">
+      <section class="status-grid">
+        <div class="stat-tile">
+          <span class="stat-label">Privileges</span>
+          <div class="stat-val"><span id="dotAdmin" class="dot neutral"></span><span id="valAdmin">Checking...</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Yggdrasil Install</span>
+          <div class="stat-val"><span id="dotYggInst" class="dot neutral"></span><span id="valYggInst">Checking...</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Yggdrasil Service</span>
+          <div class="stat-val"><span id="dotYggSvc" class="dot neutral"></span><span id="valYggSvc">Checking...</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Mesh Peers</span>
+          <div class="stat-val"><span id="dotPeers" class="dot neutral"></span><span id="valPeers">0 Up</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Firewall Shield</span>
+          <div class="stat-val"><span id="dotShield" class="dot neutral"></span><span id="valShield">Checking...</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Mumble Client</span>
+          <div class="stat-val"><span id="dotMumbleInst" class="dot neutral"></span><span id="valMumbleInst">Checking...</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Mumble Process</span>
+          <div class="stat-val"><span id="dotMumbleRun" class="dot neutral"></span><span id="valMumbleRun">Checking...</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Voice Server</span>
+          <div class="stat-val"><span id="dotServer" class="dot neutral"></span><span id="valServer">Not Set</span></div>
+        </div>
+      </section>
+
+      <section id="setupCard" class="card highlight hidden">
+        <h2>First-Time Setup</h2>
+        <p class="muted" style="margin-bottom: 12px;">Automatically installs Yggdrasil, selects the fastest nearby peers, enables the Windows Firewall Shield, and installs Mumble.</p>
+        <button id="btnInstallAll" class="btn btn-primary btn-lg">One-Click Install &amp; Setup</button>
+      </section>
+
+      <section class="card">
+        <h2>Join Voice Chat</h2>
+        <div class="form-grid">
+          <label class="field">
+            <span>Nickname</span>
+            <input id="simpleUsername" type="text" placeholder="e.g. Alex" />
+          </label>
+          <label class="field">
+            <span>Server Address (Yggdrasil IPv6)</span>
+            <input id="simpleHost" type="text" placeholder="200:xxxx:xxxx:..." />
+          </label>
+          <label class="field">
+            <span>Server Password (optional)</span>
+            <input id="simplePassword" type="password" placeholder="Leave blank if none" />
+          </label>
+        </div>
+        <div class="actions-row">
+          <button id="btnConnectJoin" class="btn btn-primary btn-lg">Connect &amp; Join Voice</button>
+          <button id="btnDisconnectAll" class="btn">Disconnect All</button>
+          <button id="btnToggleYgg" class="btn">Start / Stop Yggdrasil</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- HOST SERVER TAB -->
+    <main id="tab-host" class="tab-panel">
+      <section class="status-grid">
+        <div class="stat-tile">
+          <span class="stat-label">Server Binary</span>
+          <div class="stat-val"><span id="dotSrvInst" class="dot neutral"></span><span id="valSrvInst">Checking...</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Server Status</span>
+          <div class="stat-val"><span id="dotSrvRun" class="dot neutral"></span><span id="valSrvRun">Checking...</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Listening Port</span>
+          <div class="stat-val"><span id="dotSrvPort" class="dot neutral"></span><span id="valSrvPort">64738</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Firewall Rule</span>
+          <div class="stat-val"><span id="dotSrvFw" class="dot neutral"></span><span id="valSrvFw">Checking...</span></div>
+        </div>
+      </section>
+
+      <section id="hostInstallCard" class="card highlight hidden">
+        <h2>Install Mumble Server</h2>
+        <p class="muted" style="margin-bottom: 12px;">Downloads and installs the official Mumble Server (<code>mumble-server</code>) so you can host voice chat directly from this machine.</p>
+        <button id="btnInstallServer" class="btn btn-primary">Install Mumble Server</button>
+      </section>
+
+      <section class="card">
+        <h2>Share With Friends</h2>
+        <div class="kv-row">
+          <span class="kv-label">Yggdrasil IPv6</span>
+          <code id="hostShareIPv6" class="kv-val">—</code>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">Port &amp; Password</span>
+          <code id="hostSharePass" class="kv-val">—</code>
+        </div>
+        <div class="actions-row" style="margin-top: 10px;">
+          <button id="btnCopyInvite" class="btn btn-sm">Copy Invite Details</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row-between" style="margin-bottom: 10px;">
+          <h2>Server Configuration</h2>
+          <span id="pwGenMethod" class="muted">CSPRNG</span>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span>Server Name</span>
+            <input id="hostName" type="text" placeholder="Obsidian Voice" />
+          </label>
+          <label class="field">
+            <span>Host Port</span>
+            <input id="hostPort" type="text" placeholder="64738" />
+          </label>
+          <label class="field">
+            <span>Max Users</span>
+            <input id="hostMaxUsers" type="text" placeholder="20" />
+          </label>
+        </div>
+        <div class="form-grid" style="margin-top: 10px;">
+          <label class="field">
+            <span>Server Password</span>
+            <div style="display:flex; gap:6px;">
+              <input id="hostPassword" type="text" style="flex:1;" placeholder="Auto-generated if blank" />
+              <button id="btnGenHostPw" class="btn btn-sm">Generate</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>SuperUser Password</span>
+            <div style="display:flex; gap:6px;">
+              <input id="hostSuperPw" type="text" style="flex:1;" placeholder="Auto-generated if blank" />
+              <button id="btnGenSuperPw" class="btn btn-sm">Generate</button>
+            </div>
+          </label>
+        </div>
+        <div class="actions-row">
+          <button id="btnStartServer" class="btn btn-primary btn-lg">Start Server</button>
+          <button id="btnStopServer" class="btn btn-danger">Stop Server</button>
+          <button id="btnJoinLocal" class="btn">Join My Own Server</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- ADVANCED TAB -->
+    <main id="tab-advanced" class="tab-panel">
+      <section class="card">
+        <h2>Your Yggdrasil Identity</h2>
+        <div class="kv-row">
+          <span class="kv-label">IPv6 Address</span>
+          <code id="advIPv6" class="kv-val">—</code>
+          <button class="btn btn-sm" data-copy="advIPv6">Copy</button>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">Public Key</span>
+          <code id="advPubKey" class="kv-val">—</code>
+          <button class="btn btn-sm" data-copy="advPubKey">Copy</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row-between">
+          <div>
+            <h2>Windows Safety (Firewall Shield)</h2>
+            <p class="muted">Blocks all unsolicited inbound connections from the global Yggdrasil network (<code>200::/7</code>) while allowing outbound Mumble voice traffic.</p>
+          </div>
+          <label class="switch">
+            <input id="chkShield" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row-between">
+          <div>
+            <h2>Yggdrasil Peers</h2>
+            <p class="muted">QUIC and TLS peers are prioritized for low-latency voice.</p>
+          </div>
+          <button id="btnAutoPeers" class="btn">Auto-Pick Fastest Peers</button>
+        </div>
+        <div class="add-peer-row">
+          <input id="inputNewPeer" type="text" placeholder="quic://example.com:443" />
+          <button id="btnAddPeer" class="btn">Add Peer</button>
+        </div>
+        <table class="peer-table">
+          <thead>
+            <tr>
+              <th>Peer URI</th>
+              <th>Status</th>
+              <th>Latency</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="peerTableBody">
+            <tr><td colspan="4" class="muted">No active peers</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="card">
+        <h2>Server &amp; Service Options</h2>
+        <div class="form-grid">
+          <label class="field">
+            <span>Server Port</span>
+            <input id="advPort" type="text" placeholder="64738" />
+          </label>
+          <label class="field">
+            <span>Channel (optional)</span>
+            <input id="advChannel" type="text" placeholder="Lobby" />
+          </label>
+          <label class="field">
+            <span>Admin Socket</span>
+            <input id="advAdminListen" type="text" placeholder="tcp://127.0.0.1:9001" />
+          </label>
+        </div>
+        <div class="row-between" style="margin-top: 12px;">
+          <span>Auto-start Yggdrasil service with Windows</span>
+          <label class="switch">
+            <input id="chkAutoStart" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="actions-row">
+          <button id="btnSaveAdv" class="btn btn-primary">Save Settings</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row-between">
+          <h2>Maintenance &amp; Activity Log</h2>
+          <div class="btn-group">
+            <button id="btnReinstallYgg" class="btn btn-sm">Reinstall Yggdrasil</button>
+            <button id="btnReinstallMumble" class="btn btn-sm">Reinstall Mumble</button>
+            <button id="btnReinstallServer" class="btn btn-sm">Reinstall Server</button>
+            <button id="btnResetYgg" class="btn btn-sm btn-danger">Reset Ygg Config</button>
+            <button id="btnOpenFolder" class="btn btn-sm">Open Config Folder</button>
+          </div>
+        </div>
+        <pre id="logBox" class="log-box"></pre>
+        <div class="actions-row" style="margin-top: 8px;">
+          <button id="btnCopyLogs" class="btn btn-sm">Copy Logs</button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

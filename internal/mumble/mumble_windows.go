@@ -1,0 +1,183 @@
+//go:build windows
+
+package mumble
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const createNoWindow = 0x08000000
+
+func hiddenCmd(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	return cmd
+}
+
+// FindExecutable locates mumble.exe in standard Windows installation directories.
+func FindExecutable() string {
+	candidates := []string{
+		`C:\Program Files\Mumble\client\mumble.exe`,
+		`C:\Program Files\Mumble\mumble.exe`,
+		`C:\Program Files (x86)\Mumble\client\mumble.exe`,
+		`C:\Program Files (x86)\Mumble\mumble.exe`,
+	}
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	if p, err := exec.LookPath("mumble.exe"); err == nil {
+		return p
+	}
+	return ""
+}
+
+// IsInstalled returns true if mumble.exe can be found.
+func IsInstalled() bool {
+	return FindExecutable() != ""
+}
+
+// IsRunning returns true if mumble.exe is currently running.
+func IsRunning() bool {
+	out, err := hiddenCmd("tasklist.exe", "/FI", "IMAGENAME eq mumble.exe", "/NH").Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(string(out)), "mumble.exe")
+}
+
+// CloseGracefully sends a polite close signal to mumble.exe and waits up to 2s.
+func CloseGracefully() error {
+	if !IsRunning() {
+		return nil
+	}
+	_ = hiddenCmd("taskkill.exe", "/IM", "mumble.exe").Run()
+	for i := 0; i < 10; i++ {
+		if !IsRunning() {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return nil
+}
+
+// Launch starts Mumble and connects to the given mumble:// URI.
+func Launch(uri string) error {
+	exe := FindExecutable()
+	if exe != "" {
+		cmd := exec.Command(exe, uri)
+		return cmd.Start()
+	}
+	cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", uri)
+	return cmd.Start()
+}
+
+// Install installs Mumble silently via winget, falling back to the official GitHub MSI.
+func Install(ctx context.Context, logFn func(string)) error {
+	if _, err := exec.LookPath("winget.exe"); err == nil {
+		logFn("Installing Mumble via winget...")
+		out, err := hiddenCmd(
+			"winget.exe", "install",
+			"--id", "Mumble.Mumble",
+			"--silent",
+			"--accept-package-agreements",
+			"--accept-source-agreements",
+		).CombinedOutput()
+		if err == nil && IsInstalled() {
+			logFn("Mumble installed via winget.")
+			return nil
+		}
+		logFn(fmt.Sprintf("winget did not complete (%s), falling back to GitHub MSI...", strings.TrimSpace(string(out))))
+	}
+
+	logFn("Querying GitHub for latest Mumble release...")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/mumble-voip/mumble/releases/latest", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "YggMumble-Launcher")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("fetch Mumble release: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("github API returned HTTP %d", resp.StatusCode)
+	}
+
+	var release struct {
+		TagName string `json:"tag_name"`
+		Assets  []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+		return err
+	}
+
+	var msiURL, msiName string
+	for _, a := range release.Assets {
+		lower := strings.ToLower(a.Name)
+		if strings.HasSuffix(lower, ".msi") && strings.Contains(lower, "client") && strings.Contains(lower, "x64") {
+			msiURL = a.BrowserDownloadURL
+			msiName = a.Name
+			break
+		}
+	}
+	if msiURL == "" {
+		return fmt.Errorf("no x64 client .msi found in Mumble release %s", release.TagName)
+	}
+
+	tmpPath := filepath.Join(os.TempDir(), msiName)
+	logFn(fmt.Sprintf("Downloading %s (%s)...", msiName, release.TagName))
+	if err := downloadFile(ctx, msiURL, tmpPath); err != nil {
+		return fmt.Errorf("download Mumble MSI: %w", err)
+	}
+	defer os.Remove(tmpPath)
+
+	logFn("Installing Mumble silently (msiexec)...")
+	out, err := hiddenCmd("msiexec.exe", "/i", tmpPath, "/qn", "/norestart").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("msiexec failed: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	logFn("Mumble installed successfully.")
+	return nil
+}
+
+func downloadFile(ctx context.Context, url, dest string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "YggMumble-Launcher")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	f, err := os.Create(dest)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(f, resp.Body)
+	return err
+}

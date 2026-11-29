@@ -1,0 +1,4 @@
+dist/
+*.log
+*.sqlite
+.DS_Store
