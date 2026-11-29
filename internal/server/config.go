@@ -54,6 +54,9 @@ serverpassword=%s
 users=%d
 registerName=%s
 welcometext=%s
+autobanAttempts=0
+autobanTimeframe=0
+autobanTime=0
 `, dbPath, logPath, port, opts.Password, maxUsers, name, welcome)
 
 	return os.WriteFile(iniPath, []byte(content), 0o600)
