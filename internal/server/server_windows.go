@@ -154,7 +154,6 @@ func Stop() error {
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
 	}
-	_ = hiddenCmd("taskkill.exe", "/IM", "mumble-server.exe", "/F").Run()
 	return nil
 }
 

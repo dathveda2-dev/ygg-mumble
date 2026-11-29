@@ -122,9 +122,8 @@ func Stop() error {
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		time.Sleep(300 * time.Millisecond)
+		_ = cmd.Process.Kill()
 	}
-	_ = exec.Command("pkill", "-TERM", "-x", "murmurd").Run()
-	_ = exec.Command("pkill", "-TERM", "-x", "mumble-server").Run()
 	return nil
 }
 
