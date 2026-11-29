@@ -132,7 +132,27 @@ func (c *Controller) Dispatch(method string, rawPayload json.RawMessage) (any, e
 		}
 		return c.saveConfig(cfg)
 	case "installAll":
-		return c.installAll(ctx)
+		var req struct {
+			DirectDownload bool `json:"directDownload"`
+		}
+		if len(rawPayload) > 0 && string(rawPayload) != "null" {
+			_ = json.Unmarshal(rawPayload, &req)
+		}
+		return c.installAll(ctx, req.DirectDownload)
+	case "installDirect":
+		c.setAction("Downloading Mumble...")
+		defer c.setAction("Idle")
+		if err := mumble.InstallDirect(ctx, func(s string) { c.Logf("%s", s) }); err != nil {
+			return nil, err
+		}
+		return c.getStatus(ctx), nil
+	case "installServerDirect":
+		c.setAction("Downloading Server...")
+		defer c.setAction("Idle")
+		if err := server.InstallDirect(ctx, func(s string) { c.Logf("%s", s) }); err != nil {
+			return nil, err
+		}
+		return c.getStatus(ctx), nil
 	case "connectAndJoin":
 		var cfg config.AppConfig
 		if len(rawPayload) > 0 && string(rawPayload) != "null" {
@@ -169,10 +189,17 @@ func (c *Controller) Dispatch(method string, rawPayload json.RawMessage) (any, e
 			return nil, err
 		}
 		return c.removePeer(ctx, req.URI)
-	case "reinstallYggdrasil":
-		if err := yggdrasil.InstallLatest(ctx, func(s string) { c.Logf("%s", s) }); err != nil {
+	case "restartYggdrasil":
+		c.mu.Lock()
+		peersList := c.cfg.CustomPeers
+		c.mu.Unlock()
+		c.hostFwd.Stop()
+		c.clientTun.Stop()
+		_ = c.node.Stop()
+		if err := c.node.Start(peersList); err != nil {
 			return nil, err
 		}
+		c.Logf("Built-in Yggdrasil restarted.")
 		return c.getStatus(ctx), nil
 	case "reinstallMumble":
 		if err := mumble.Install(ctx, func(s string) { c.Logf("%s", s) }); err != nil {
@@ -181,13 +208,17 @@ func (c *Controller) Dispatch(method string, rawPayload json.RawMessage) (any, e
 		return c.getStatus(ctx), nil
 	case "resetYggConfig":
 		c.mu.Lock()
-		cfg := c.cfg
+		peersList := c.cfg.CustomPeers
 		c.mu.Unlock()
-		if err := yggdrasil.ResetConfig(cfg.CustomPeers, cfg.AdminListen); err != nil {
+		c.hostFwd.Stop()
+		c.clientTun.Stop()
+		if err := c.node.ResetIdentity(); err != nil {
 			return nil, err
 		}
-		_ = yggdrasil.RestartService()
-		c.Logf("Yggdrasil config reset and service restarted.")
+		if err := c.node.Start(peersList); err != nil {
+			return nil, err
+		}
+		c.Logf("Yggdrasil identity reset -> new IPv6: %s", c.node.Self().Address)
 		return c.getStatus(ctx), nil
 	case "openConfigFolder":
 		dir, err := config.ConfigDir()
@@ -334,7 +365,7 @@ func (c *Controller) saveConfig(cfg config.AppConfig) (StatusResponse, error) {
 	return c.getStatus(context.Background()), nil
 }
 
-func (c *Controller) installAll(ctx context.Context) (StatusResponse, error) {
+func (c *Controller) installAll(ctx context.Context, directDownload bool) (StatusResponse, error) {
 	c.setAction("Installing...")
 	defer c.setAction("Idle")
 	c.Logf("Starting one-click setup (Built-in Yggdrasil + Zero-Trust Firewall)...")
@@ -367,7 +398,13 @@ func (c *Controller) installAll(ctx context.Context) (StatusResponse, error) {
 	}
 
 	if !mumble.IsInstalled() {
-		if err := mumble.Install(ctx, func(s string) { c.Logf("%s", s) }); err != nil {
+		var err error
+		if directDownload {
+			err = mumble.InstallDirect(ctx, func(s string) { c.Logf("%s", s) })
+		} else {
+			err = mumble.Install(ctx, func(s string) { c.Logf("%s", s) })
+		}
+		if err != nil {
 			return StatusResponse{}, err
 		}
 	} else {

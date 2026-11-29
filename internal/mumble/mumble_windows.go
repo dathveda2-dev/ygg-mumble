@@ -24,14 +24,22 @@ func hiddenCmd(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// FindExecutable locates mumble.exe in standard Windows installation directories.
+// FindExecutable locates mumble.exe in portable or standard Windows installation directories.
 func FindExecutable() string {
-	candidates := []string{
+	var candidates []string
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		candidates = append(candidates,
+			filepath.Join(appData, "YggMumble", "portable", "mumble", "Mumble", "client", "mumble.exe"),
+			filepath.Join(appData, "YggMumble", "portable", "mumble", "Mumble", "mumble.exe"),
+			filepath.Join(appData, "YggMumble", "portable", "mumble", "mumble.exe"),
+		)
+	}
+	candidates = append(candidates,
 		`C:\Program Files\Mumble\client\mumble.exe`,
 		`C:\Program Files\Mumble\mumble.exe`,
 		`C:\Program Files (x86)\Mumble\client\mumble.exe`,
 		`C:\Program Files (x86)\Mumble\mumble.exe`,
-	}
+	)
 	for _, p := range candidates {
 		if _, err := os.Stat(p); err == nil {
 			return p
@@ -83,6 +91,12 @@ func Launch(uri string) error {
 	return cmd.Start()
 }
 
+// InstallDirect downloads Mumble directly from GitHub Releases without winget and unpacks it portably (no Admin needed).
+func InstallDirect(ctx context.Context, logFn func(string)) error {
+	logFn("Downloading Mumble directly from GitHub (no package manager)...")
+	return installFromGitHubMSI(ctx, logFn, true)
+}
+
 // Install installs Mumble silently via winget, falling back to the official GitHub MSI.
 func Install(ctx context.Context, logFn func(string)) error {
 	if _, err := exec.LookPath("winget.exe"); err == nil {
@@ -100,6 +114,10 @@ func Install(ctx context.Context, logFn func(string)) error {
 		}
 		logFn(fmt.Sprintf("winget did not complete (%s), falling back to GitHub MSI...", strings.TrimSpace(string(out))))
 	}
+	return installFromGitHubMSI(ctx, logFn, false)
+}
+
+func installFromGitHubMSI(ctx context.Context, logFn func(string), portable bool) error {
 
 	logFn("Querying GitHub for latest Mumble release...")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/mumble-voip/mumble/releases/latest", nil)
@@ -149,6 +167,20 @@ func Install(ctx context.Context, logFn func(string)) error {
 		return fmt.Errorf("download Mumble MSI: %w", err)
 	}
 	defer os.Remove(tmpPath)
+
+	if portable {
+		if appData := os.Getenv("APPDATA"); appData != "" {
+			targetDir := filepath.Join(appData, "YggMumble", "portable", "mumble")
+			_ = os.MkdirAll(targetDir, 0o755)
+			logFn("Unpacking Mumble portably (no Admin required)...")
+			if out, err := hiddenCmd("msiexec.exe", "/a", tmpPath, "TARGETDIR="+targetDir, "/qn").CombinedOutput(); err == nil && IsInstalled() {
+				logFn("Mumble unpacked portably.")
+				return nil
+			} else {
+				logFn(fmt.Sprintf("Portable unpack note (%s), trying standard install...", strings.TrimSpace(string(out))))
+			}
+		}
+	}
 
 	logFn("Installing Mumble silently (msiexec)...")
 	out, err := hiddenCmd("msiexec.exe", "/i", tmpPath, "/qn", "/norestart").CombinedOutput()

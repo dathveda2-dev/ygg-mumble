@@ -102,10 +102,8 @@ function renderStatus(st) {
   // Advanced fields
   setIfUnfocused("advPort", currentConfig.serverPort || "64738");
   setIfUnfocused("advChannel", currentConfig.channel);
-  setIfUnfocused("advAdminListen", currentConfig.adminListen || "tcp://127.0.0.1:9001");
   setIfUnfocused("advAllowedIPv6", (currentConfig.allowedFriendsIPv6 || []).join(", "));
   document.getElementById("fwCounters").textContent = `Allowed: ${st.firewallAllowed || 0} · Blocked: ${st.firewallBlocked || 0}`;
-  document.getElementById("chkAutoStart").checked = !!currentConfig.autoStartYggdrasil;
 
   document.getElementById("advIPv6").textContent = (st.self && st.self.address) || "Not running";
   document.getElementById("advPubKey").textContent = (st.self && st.self.key) || "—";
@@ -172,8 +170,6 @@ function gatherConfig() {
     serverPassword: document.getElementById("simplePassword").value,
     serverPort: document.getElementById("advPort").value.trim() || "64738",
     channel: document.getElementById("advChannel").value.trim(),
-    adminListen: document.getElementById("advAdminListen").value.trim() || "tcp://127.0.0.1:9001",
-    autoStartYggdrasil: document.getElementById("chkAutoStart").checked,
     hostServerName: document.getElementById("hostName").value.trim() || "Obsidian Voice",
     hostPort: document.getElementById("hostPort").value.trim() || "64738",
     hostMaxUsers: parseInt(document.getElementById("hostMaxUsers").value.trim(), 10) || 20,
@@ -234,7 +230,8 @@ document.querySelectorAll("[data-copy]").forEach(btn => {
 });
 
 document.getElementById("btnElevate").addEventListener("click", () => invoke("requestElevation"));
-document.getElementById("btnInstallAll").addEventListener("click", e => withBusy(e.target, () => invoke("installAll")));
+document.getElementById("btnInstallAll").addEventListener("click", e => withBusy(e.target, () => invoke("installAll", { directDownload: false })));
+document.getElementById("btnInstallDirect").addEventListener("click", e => withBusy(e.target, () => invoke("installAll", { directDownload: true })));
 document.getElementById("btnConnectJoin").addEventListener("click", e => withBusy(e.target, () => invoke("connectAndJoin", gatherConfig())));
 document.getElementById("btnDisconnectAll").addEventListener("click", e => withBusy(e.target, async () => {
   const st = await invoke("disconnectAll");
@@ -263,10 +260,11 @@ document.getElementById("btnAddPeer").addEventListener("click", async () => {
     showToast(e.message, true);
   }
 });
-document.getElementById("btnReinstallYgg").addEventListener("click", e => withBusy(e.target, () => invoke("reinstallYggdrasil")));
+document.getElementById("btnRestartYgg").addEventListener("click", e => withBusy(e.target, () => invoke("restartYggdrasil")));
 document.getElementById("btnReinstallMumble").addEventListener("click", e => withBusy(e.target, () => invoke("reinstallMumble")));
 document.getElementById("btnReinstallServer").addEventListener("click", e => withBusy(e.target, () => invoke("installServer")));
 document.getElementById("btnInstallServer").addEventListener("click", e => withBusy(e.target, () => invoke("installServer")));
+document.getElementById("btnInstallServerDirect").addEventListener("click", e => withBusy(e.target, () => invoke("installServerDirect")));
 document.getElementById("btnStartServer").addEventListener("click", e => withBusy(e.target, () => invoke("startServer", gatherConfig())));
 document.getElementById("btnStopServer").addEventListener("click", e => withBusy(e.target, () => invoke("stopServer")));
 document.getElementById("btnJoinLocal").addEventListener("click", e => withBusy(e.target, () => invoke("joinLocalServer")));

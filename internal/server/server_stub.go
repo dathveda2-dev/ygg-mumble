@@ -15,3 +15,7 @@ func Stop() error                                 { return nil }
 func Install(ctx context.Context, logFn func(string)) error {
 	return fmt.Errorf("unsupported OS")
 }
+
+func InstallDirect(ctx context.Context, logFn func(string)) error {
+	return fmt.Errorf("unsupported OS")
+}

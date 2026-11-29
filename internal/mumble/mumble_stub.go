@@ -39,3 +39,7 @@ func Launch(uri string) error {
 func Install(ctx context.Context, logFn func(string)) error {
 	return fmt.Errorf("Windows-only installer")
 }
+
+func InstallDirect(ctx context.Context, logFn func(string)) error {
+	return fmt.Errorf("unsupported OS")
+}

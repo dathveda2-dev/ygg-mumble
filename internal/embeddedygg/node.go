@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/gologme/log"
-	"github.com/yggdrasil-network/yggdrasil-go/src/address"
 	"github.com/yggdrasil-network/yggdrasil-go/src/config"
 	"github.com/yggdrasil-network/yggdrasil-go/src/core"
 	"github.com/yggdrasil-network/yggdrasil-go/src/ipv6rwc"
@@ -96,6 +95,9 @@ func (n *Node) Start(peers []string) error {
 
 	ycfg := config.GenerateConfig()
 	ycfg.PrivateKey = config.KeyBytes(priv)
+	if err := ycfg.GenerateSelfSignedCertificate(); err != nil {
+		return fmt.Errorf("GenerateSelfSignedCertificate: %w", err)
+	}
 	ycfg.Peers = peers
 	ycfg.AdminListen = "none"
 	ycfg.IfName = "none"
@@ -124,11 +126,11 @@ func (n *Node) Start(peers []string) error {
 		return fmt.Errorf("CreateNIC: %v", tcpipErr)
 	}
 
-	pub := priv.Public().(ed25519.PublicKey)
-	yggAddr := address.AddrForKey(pub)
-	ipBytes := yggAddr[:]
-	netIP := net.IP(ipBytes)
+	yggAddr := c.Address()
+	ipBytes := yggAddr.To16()
+	netIP := yggAddr
 	tAddr := tcpip.AddrFrom16([16]byte(ipBytes))
+	pub := c.PublicKey()
 
 	protoAddr := tcpip.ProtocolAddress{
 		Protocol:          ipv6.ProtocolNumber,
@@ -215,6 +217,17 @@ func (n *Node) Stop() error {
 		n.stack.Close()
 	}
 	n.running = false
+	return nil
+}
+
+// ResetIdentity removes the persisted Ed25519 key so a fresh Yggdrasil IPv6 is generated on next Start.
+func (n *Node) ResetIdentity() error {
+	_ = n.Stop()
+	dir, err := appcfg.ConfigDir()
+	if err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(dir, "ygg-key.json"))
 	return nil
 }
 

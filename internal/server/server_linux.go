@@ -101,3 +101,11 @@ func Install(ctx context.Context, logFn func(string)) error {
 	}
 	return linuxpriv.InstallPackage(ctx, logFn, "net-voip/murmur", "mumble-server", "mumble-server", "mumble-server")
 }
+
+func InstallDirect(ctx context.Context, logFn func(string)) error {
+	if IsInstalled() {
+		logFn("Mumble Server (murmurd) is already installed.")
+		return nil
+	}
+	return fmt.Errorf("upstream Mumble discontinued prebuilt static Linux server binaries; install `net-voip/murmur` via package manager")
+}

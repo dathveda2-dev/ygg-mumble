@@ -75,8 +75,11 @@
 
       <section id="setupCard" class="card highlight hidden">
         <h2>First-Time Setup</h2>
-        <p class="muted" style="margin-bottom: 12px;">Automatically installs Yggdrasil, selects the fastest nearby peers, enables the Windows Firewall Shield, and installs Mumble.</p>
-        <button id="btnInstallAll" class="btn btn-primary btn-lg">One-Click Install &amp; Setup</button>
+        <p class="muted" style="margin-bottom: 12px;">Starts built-in Yggdrasil, selects the fastest nearby peers, and installs the Mumble client.</p>
+        <div class="actions-row" style="margin-top: 0;">
+          <button id="btnInstallAll" class="btn btn-primary btn-lg">One-Click Install &amp; Setup</button>
+          <button id="btnInstallDirect" class="btn btn-lg">Direct Download (No Package Manager)</button>
+        </div>
       </section>
 
       <section class="card">
@@ -126,8 +129,11 @@
 
       <section id="hostInstallCard" class="card highlight hidden">
         <h2>Install Mumble Server</h2>
-        <p class="muted" style="margin-bottom: 12px;">Downloads and installs the official Mumble Server (<code>mumble-server</code>) so you can host voice chat directly from this machine.</p>
-        <button id="btnInstallServer" class="btn btn-primary">Install Mumble Server</button>
+        <p class="muted" style="margin-bottom: 12px;">Installs the official Mumble Server (<code>mumble-server</code>) so you can host voice chat directly from this machine.</p>
+        <div class="actions-row" style="margin-top: 0;">
+          <button id="btnInstallServer" class="btn btn-primary">Install Mumble Server</button>
+          <button id="btnInstallServerDirect" class="btn">Direct Download (No Package Manager)</button>
+        </div>
       </section>
 
       <section class="card">
@@ -246,7 +252,7 @@
       </section>
 
       <section class="card">
-        <h2>Server &amp; Service Options</h2>
+        <h2>Server &amp; Client Options</h2>
         <div class="form-grid">
           <label class="field">
             <span>Server Port</span>
@@ -255,17 +261,6 @@
           <label class="field">
             <span>Channel (optional)</span>
             <input id="advChannel" type="text" placeholder="Lobby" />
-          </label>
-          <label class="field">
-            <span>Admin Socket</span>
-            <input id="advAdminListen" type="text" placeholder="tcp://127.0.0.1:9001" />
-          </label>
-        </div>
-        <div class="row-between" style="margin-top: 12px;">
-          <span>Auto-start Yggdrasil service with Windows</span>
-          <label class="switch">
-            <input id="chkAutoStart" type="checkbox" />
-            <span class="slider"></span>
           </label>
         </div>
         <div class="actions-row">
@@ -277,10 +272,10 @@
         <div class="row-between">
           <h2>Maintenance &amp; Activity Log</h2>
           <div class="btn-group">
-            <button id="btnReinstallYgg" class="btn btn-sm">Reinstall Yggdrasil</button>
+            <button id="btnRestartYgg" class="btn btn-sm">Restart Yggdrasil</button>
             <button id="btnReinstallMumble" class="btn btn-sm">Reinstall Mumble</button>
             <button id="btnReinstallServer" class="btn btn-sm">Reinstall Server</button>
-            <button id="btnResetYgg" class="btn btn-sm btn-danger">Reset Ygg Config</button>
+            <button id="btnResetYgg" class="btn btn-sm btn-danger">Reset Ygg Identity</button>
             <button id="btnOpenFolder" class="btn btn-sm">Open Config Folder</button>
           </div>
         </div>

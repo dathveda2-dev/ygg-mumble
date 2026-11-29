@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 )
 
 // FirewallPolicy enforces source-IPv6 allowlisting inside the embedded userspace stack.
@@ -63,8 +65,10 @@ func (p *FirewallPolicy) AllowSource(remoteIP string) bool {
 
 // HostForwarder exposes ONLY a single TCP+UDP port on Yggdrasil and forwards approved traffic to 127.0.0.1:<port>.
 type HostForwarder struct {
-	mu     sync.Mutex
-	cancel context.CancelFunc
+	mu      sync.Mutex
+	cancel  context.CancelFunc
+	tcpLn   *gonet.TCPListener
+	udpConn *gonet.UDPConn
 }
 
 func (h *HostForwarder) Start(node *Node, port uint16, policy *FirewallPolicy) error {
@@ -83,6 +87,8 @@ func (h *HostForwarder) Start(node *Node, port uint16, policy *FirewallPolicy) e
 	ctx, cancel := context.WithCancel(context.Background())
 	h.mu.Lock()
 	h.cancel = cancel
+	h.tcpLn = tcpLn
+	h.udpConn = udpConn
 	h.mu.Unlock()
 
 	localTarget := fmt.Sprintf("127.0.0.1:%d", port)
@@ -196,12 +202,22 @@ func (h *HostForwarder) Stop() {
 		h.cancel()
 		h.cancel = nil
 	}
+	if h.tcpLn != nil {
+		_ = h.tcpLn.Close()
+		h.tcpLn = nil
+	}
+	if h.udpConn != nil {
+		_ = h.udpConn.Close()
+		h.udpConn = nil
+	}
 }
 
 // ClientTunnel binds 127.0.0.1:<localPort> (TCP+UDP) and forwards outbound-only to [remoteIPv6]:remotePort.
 type ClientTunnel struct {
 	mu        sync.Mutex
 	cancel    context.CancelFunc
+	tcpLn     net.Listener
+	udpLn     *net.UDPConn
 	localPort int
 }
 
@@ -225,6 +241,8 @@ func (ct *ClientTunnel) Start(node *Node, remoteIPv6 string, remotePort uint16) 
 	ctx, cancel := context.WithCancel(context.Background())
 	ct.mu.Lock()
 	ct.cancel = cancel
+	ct.tcpLn = tcpLn
+	ct.udpLn = udpLn
 	ct.localPort = port
 	ct.mu.Unlock()
 
@@ -308,6 +326,14 @@ func (ct *ClientTunnel) Stop() {
 	if ct.cancel != nil {
 		ct.cancel()
 		ct.cancel = nil
+	}
+	if ct.tcpLn != nil {
+		_ = ct.tcpLn.Close()
+		ct.tcpLn = nil
+	}
+	if ct.udpLn != nil {
+		_ = ct.udpLn.Close()
+		ct.udpLn = nil
 	}
 	ct.localPort = 0
 }

@@ -32,13 +32,21 @@ func hiddenCmd(name string, args ...string) *exec.Cmd {
 
 // FindExecutable locates mumble-server.exe / murmur.exe on Windows.
 func FindExecutable() string {
-	candidates := []string{
+	var candidates []string
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		candidates = append(candidates,
+			filepath.Join(appData, "YggMumble", "portable", "server", "Mumble", "server", "mumble-server.exe"),
+			filepath.Join(appData, "YggMumble", "portable", "server", "Mumble", "mumble-server.exe"),
+			filepath.Join(appData, "YggMumble", "portable", "server", "mumble-server.exe"),
+		)
+	}
+	candidates = append(candidates,
 		`C:\Program Files\Mumble\server\mumble-server.exe`,
 		`C:\Program Files\Mumble\mumble-server.exe`,
 		`C:\Program Files\Mumble\murmur.exe`,
 		`C:\Program Files (x86)\Mumble\server\mumble-server.exe`,
 		`C:\Program Files (x86)\Mumble\mumble-server.exe`,
-	}
+	)
 	for _, p := range candidates {
 		if _, err := os.Stat(p); err == nil {
 			return p
@@ -114,7 +122,15 @@ func Stop() error {
 	return nil
 }
 
+func InstallDirect(ctx context.Context, logFn func(string)) error {
+	return installServerMSI(ctx, logFn, true)
+}
+
 func Install(ctx context.Context, logFn func(string)) error {
+	return installServerMSI(ctx, logFn, false)
+}
+
+func installServerMSI(ctx context.Context, logFn func(string), portable bool) error {
 	logFn("Querying GitHub for latest Mumble Server release...")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/mumble-voip/mumble/releases/latest", nil)
 	if err != nil {
@@ -163,6 +179,20 @@ func Install(ctx context.Context, logFn func(string)) error {
 		return fmt.Errorf("download server MSI: %w", err)
 	}
 	defer os.Remove(tmpPath)
+
+	if portable {
+		if appData := os.Getenv("APPDATA"); appData != "" {
+			targetDir := filepath.Join(appData, "YggMumble", "portable", "server")
+			_ = os.MkdirAll(targetDir, 0o755)
+			logFn("Unpacking Mumble Server portably (no Admin required)...")
+			if out, err := hiddenCmd("msiexec.exe", "/a", tmpPath, "TARGETDIR="+targetDir, "/qn").CombinedOutput(); err == nil && IsInstalled() {
+				logFn("Mumble Server unpacked portably.")
+				return nil
+			} else {
+				logFn(fmt.Sprintf("Portable unpack note (%s), trying standard install...", strings.TrimSpace(string(out))))
+			}
+		}
+	}
 
 	logFn("Installing Mumble Server silently (msiexec)...")
 	out, err := hiddenCmd("msiexec.exe", "/i", tmpPath, "/qn", "/norestart").CombinedOutput()
